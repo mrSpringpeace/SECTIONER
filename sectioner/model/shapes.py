@@ -10,7 +10,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
+from shapely.geometry import Polygon
+
 from ..calc.area import Moments, region_moments
+from ..geometry.boolean import to_polygon
 from ..geometry.curves import Arc, Contour, Edge, Line, Pt, Region, Segment
 from ..i18n import tr
 
@@ -40,6 +43,11 @@ class BuiltShape:
     @cached_property
     def moments(self) -> Moments:
         return region_moments(self.region)
+
+    @cached_property
+    def polygon(self) -> Polygon:
+        """Jemný mnohoúhelník v místních osách; drží se kvůli rychlému posouvání dílů."""
+        return to_polygon(self.region)
 
     @cached_property
     def points(self) -> dict[str, Pt]:

@@ -36,7 +36,8 @@ class Assembly:
         if tol is fine and item in self._fine:
             return self._fine[item]
         if item in self.parts:
-            result: BaseGeometry = to_polygon(self.parts[item].region, tol)
+            part = self.parts[item]
+            result: BaseGeometry = part.polygon if tol is fine else to_polygon(part.region, tol)
         else:
             op = self.operations[item]
             result = apply_operation(op.kind, self.geometry(op.target, tol),

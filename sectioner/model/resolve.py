@@ -6,6 +6,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 
+import numpy as np
+import shapely
+from shapely.geometry import Polygon
+
 from ..calc.area import Moments
 from ..geometry.curves import Edge, Frame, Pt, Region, Transform
 from ..i18n import tr
@@ -25,6 +29,13 @@ class ResolvedPart:
     @cached_property
     def region(self) -> Region:
         return self.shape.region.transformed(self.transform)
+
+    @cached_property
+    def polygon(self) -> Polygon:
+        tf = self.transform
+        y, z = tf.direction((1.0, 0.0)), tf.direction((0.0, 1.0))
+        matrix = np.array((y, z))
+        return shapely.transform(self.shape.polygon, lambda pts: pts @ matrix + (tf.dy, tf.dz))
 
     @cached_property
     def moments(self) -> Moments:

@@ -47,6 +47,6 @@ def apply_operation(kind: str, target: BaseGeometry, tools: Sequence[BaseGeometr
 def weld(polygons: Iterable[BaseGeometry]) -> list[Polygon]:
     """Spojí tělesa, která na sebe doléhají s vůlí do JOIN. Dotyk rohem nespojí."""
     grown = shapely.union_all([p.buffer(WELD, join_style="mitre") for p in polygons])
-    # o nepatrně větší zúžení přetrhne styk v jediném bodě
+    # o nepatrně větší zúžení přetrhne styk v jediném bodě; díly se pak vrací na míru každý zvlášť
     shrunk = grown.buffer(-WELD - PINCH, join_style="mitre")
-    return pieces(shrunk.buffer(PINCH, join_style="mitre"))
+    return [q for p in pieces(shrunk) for q in pieces(p.buffer(PINCH, join_style="mitre"))]
