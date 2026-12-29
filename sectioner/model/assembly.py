@@ -1,0 +1,114 @@
+"""Výsledná tělesa průřezu: provedené operace, dotyky, překryvy a spojení."""
+from __future__ import annotations
+
+from functools import cached_property
+from typing import TYPE_CHECKING
+
+import shapely
+from shapely.geometry import Point, Polygon
+from shapely.geometry.base import BaseGeometry
+
+from ..geometry.boolean import apply_operation, as_area, fine, pieces, to_polygon, weld
+from ..geometry.contacts import Contact, find_contacts, groups
+from ..geometry.curves import Tol
+from ..geometry.tolerances import JOIN
+
+if TYPE_CHECKING:
+    from .document import Document
+    from .resolve import Resolved
+
+
+class Assembly:
+    """Drží jen odkazy na vyhodnocené díly; vše ostatní se dopočítá, až když je potřeba."""
+
+    def __init__(self, doc: Document, resolved: Resolved):
+        self.parts = resolved.parts
+        self.operations = {k: op for k, op in doc.operations.items() if k not in resolved.errors}
+        self.accepted = {frozenset(pair) for pair in doc.accepted}
+        used = {i for op in self.operations.values() for i in (op.target, *op.tools)}
+        self.top = [i for i in (*self.parts, *self.operations) if i not in used]
+        self.anchors = {pid: p.placement for pid, p in doc.parts.items()
+                        if pid in self.parts and p.placement.kind == "edge" and p.placement.target}
+        self._fine: dict[str, BaseGeometry] = {}
+
+    def geometry(self, item: str, tol: Tol = fine) -> BaseGeometry:
+        """Tvar dílu nebo výsledku operace."""
+        if tol is fine and item in self._fine:
+            return self._fine[item]
+        if item in self.parts:
+            result: BaseGeometry = to_polygon(self.parts[item].region, tol)
+        else:
+            op = self.operations[item]
+            result = apply_operation(op.kind, self.geometry(op.target, tol),
+                                     [self.geometry(t, tol) for t in op.tools])
+        if tol is fine:
+            self._fine[item] = result
+        return result
+
+    @cached_property
+    def items(self) -> dict[str, BaseGeometry]:
+        return {i: self.geometry(i) for i in self.top}
+
+    @cached_property
+    def contacts(self) -> list[Contact]:
+        return find_contacts(self.items)
+
+    @property
+    def warnings(self) -> list[Contact]:
+        """Mezery a překryvy, které uživatel nepotvrdil jako záměr."""
+        return [c for c in self.contacts if c.kind != "touch" and frozenset((c.a, c.b)) not in self.accepted]
+
+    @cached_property
+    def clusters(self) -> list[list[str]]:
+        """Tělesa, která se překrývají, patří k sobě, aby se plocha nezapočetla dvakrát."""
+        return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind == "overlap"])
+
+    @cached_property
+    def _touching(self) -> list[list[str]]:
+        return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind != "gap"])
+
+    def separate_with(self, tol: Tol) -> list[Polygon]:
+        out: list[Polygon] = []
+        for names in self.clusters:
+            geoms = [self.geometry(n, tol) for n in names]
+            out += pieces(geoms[0] if len(geoms) == 1 else as_area(shapely.union_all(geoms)))
+        return out
+
+    def joined_with(self, tol: Tol) -> list[Polygon]:
+        out: list[Polygon] = []
+        for names in self._touching:
+            geoms = [self.geometry(n, tol) for n in names]
+            out += pieces(geoms[0]) if len(geoms) == 1 else weld(geoms)
+        return out
+
+    @cached_property
+    def separate(self) -> list[Polygon]:
+        """Tělesa, když dotýkající se díly drží každý zvlášť."""
+        return self.separate_with(fine)
+
+    @cached_property
+    def joined(self) -> list[Polygon]:
+        """Tělesa, když se dotýkající se díly spojí v jeden kus."""
+        return self.joined_with(fine)
+
+    @cached_property
+    def unsupported(self) -> list[str]:
+        """Díly ukotvené na hranu v místě, kde operace materiál odebrala."""
+        owner: dict[str, str] = {}
+        for op in self.operations.values():
+            for i in (op.target, *op.tools):
+                owner[i] = op.id
+        out = []
+        for pid, placement in self.anchors.items():
+            item = placement.target.part
+            if item not in owner or pid not in self.parts:
+                continue
+            edge = self.parts[item].edges[placement.target.name]
+            d1, _ = edge.project(self.parts[pid].points[placement.ref], placement.datum)
+            foot = Point(edge.frame(placement.datum, d1).origin)
+            while item in owner:
+                item = owner[item]
+            if self.geometry(item).distance(foot) > JOIN:
+                out.append(pid)
+        return out
+

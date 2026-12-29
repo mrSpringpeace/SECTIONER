@@ -9,6 +9,7 @@ from functools import cached_property, lru_cache
 from ..calc.area import Moments
 from ..geometry.curves import Edge, Frame, Pt, Region, Transform
 from ..i18n import tr
+from .assembly import Assembly
 from .document import Document, ModelError, Part, Placement
 from .expr import ExprError, evaluate, names_in
 from .shapes import BuiltShape, ShapeError, build_shape
@@ -42,7 +43,8 @@ class ResolvedPart:
 class Resolved:
     values: dict[str, float] = field(default_factory=dict)
     parts: dict[str, ResolvedPart] = field(default_factory=dict)
-    errors: dict[str, str] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)   # díl, operace nebo „param:jméno“ → důvod
+    assembly: Assembly = None  # type: ignore[assignment]
 
 
 @lru_cache(maxsize=4096)
@@ -149,6 +151,32 @@ def part_order(doc: Document) -> tuple[list[str], list[list[str]]]:
     return _order(doc.parts, needs)
 
 
+def _check_operations(doc: Document, out: Resolved) -> None:
+    ops = doc.operations
+
+    def needs(oid: str) -> list[str]:
+        return [i for i in (ops[oid].target, *ops[oid].tools) if i in ops]
+    order, loops = _order(ops, needs)
+    for loop in loops:
+        for oid in loop:
+            out.errors[oid] = tr("Operace na sebe odkazují do kruhu.")
+    owner: dict[str, str] = {}
+    for oid in order:
+        op = ops[oid]
+        for item in (op.target, *op.tools):
+            if item in out.errors or (item not in out.parts and item not in ops):
+                out.errors.setdefault(oid, tr("Díl „{name}“ použitý v operaci má chybu.", name=doc.label(item)))
+            elif item in owner:
+                out.errors.setdefault(oid, tr("Díl „{name}“ je použitý ve více operacích.", name=doc.label(item)))
+            owner[item] = oid
+        if not op.tools:
+            out.errors.setdefault(oid, tr("Operace nemá s čím pracovat."))
+    out.assembly = Assembly(doc, out)
+    for oid in order:
+        if oid not in out.errors and out.assembly.geometry(oid).is_empty:
+            out.errors[oid] = tr("Po operaci nezbyl žádný materiál.")
+
+
 def resolve(doc: Document) -> Resolved:
     out = Resolved()
     _resolve_parameters(doc, out)
@@ -168,4 +196,5 @@ def resolve(doc: Document) -> Resolved:
         except (ModelError, ShapeError) as e:
             out.errors[pid] = str(e)
     out.parts = {pid: built[pid] for pid in doc.parts if pid in built}
+    _check_operations(doc, out)
     return out
