@@ -4,11 +4,11 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
-from ..geometry.curves import Pt
+from ..geometry.curves import Edge, Frame, Pt
 from ..i18n import tr
-from .document import Document, ModelError, Placement, map_expressions, map_part_expressions
+from .document import Document, GeomRef, ModelError, Outline, Placement, map_expressions, map_part_expressions
 from .expr import ExprError, evaluate, format_number, is_plain_number, is_valid_name, names_in, rename
-from .resolve import Resolved, anchor_frame, part_order
+from .resolve import Resolved, anchor_frame, part_order, resolve
 
 
 def _offsets(doc: Document, resolved: Resolved, p: Placement, goal: Pt) -> tuple[float, float]:
@@ -103,6 +103,70 @@ def delete_operation(doc: Document, op_id: str) -> None:
     """Rozpadne operaci zpět na její díly."""
     del doc.operations[op_id]
     _forget(doc, op_id)
+
+
+def _same_edges(old: Outline, new: Outline) -> set[str]:
+    """Jména hran, které v obou obrysech spojují tytéž uzly."""
+    def ends(outline: Outline) -> set[tuple[str, str, str]]:
+        return {(n.edge, n.id, m.id) for loop in outline.loops
+                for n, m in zip(loop, loop[1:] + loop[:1], strict=True)}
+    return {edge for edge, _, _ in ends(old) & ends(new)}
+
+
+def _edge_under(edges: dict[str, Edge], frame: Frame) -> str | None:
+    """Hrana, která leží na téže přímce nebo kružnici a je nejblíž patě kotvy."""
+    best, found = math.inf, None
+    for name, e in edges.items():
+        d1, d2 = e.project(frame.origin, "mid")
+        along = e.frame("mid", d1).along
+        if abs(d2) > 1e-6 or math.dist(along, frame.along) > 1e-6:
+            continue
+        beyond = max(0.0, abs(d1) - e.length / 2)
+        if beyond < best:
+            best, found = beyond, name
+    return found
+
+
+def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Outline) -> None:
+    """Vymění volný obrys. Díly na hranách, které se rozdělily nebo zanikly, zůstanou na místě."""
+    old = doc.parts[part_id]
+    built = resolved.parts.get(part_id)
+    part = replace(old, outline=outline, points=[replace(c) for c in old.points])
+    same = _same_edges(old.outline or Outline(), outline)
+    nodes = {n.id for loop in outline.loops for n in loop}
+    fixed = {"origin", "centroid", *nodes, *(c.name for c in old.points)}
+
+    def survives(point: str) -> bool:
+        return point in fixed or point.rpartition(".")[0] in same
+    if built:
+        for c in part.points:
+            if not survives(c.base):
+                y, z = built.local_points[c.name]
+                c.base, c.dy, c.dz = "origin", format_number(y), format_number(z)
+        if not survives(old.placement.ref):
+            part.placement = rebase(doc, resolved, part_id, ref="origin")
+    doc.parts[part_id] = part
+    after = resolve(doc)
+    if part_id in after.errors:
+        doc.parts[part_id] = old
+        raise ModelError(after.errors[part_id])
+    if not built:
+        return
+    # nové hrany tohoto dílu, ale ostatní díly ještě na původních místech
+    mixed = replace(after, parts={**resolved.parts, part_id: after.parts[part_id]})
+    for pid in dependents(doc, part_id):
+        p = doc.parts[pid].placement
+        name = p.target.name
+        if pid not in resolved.parts or (name in same if p.kind == "edge" else survives(name)):
+            continue
+        heir = None
+        if p.kind == "edge":
+            d1 = evaluate(p.d1, resolved.values)
+            heir = _edge_under(mixed.parts[part_id].edges, built.edges[name].frame(p.datum, d1))
+        if heir:
+            doc.parts[pid].placement = rebase(doc, mixed, pid, target=GeomRef(part_id, heir))
+        else:
+            doc.parts[pid].placement = rebase(doc, mixed, pid, kind="origin")
 
 
 def _forget(doc: Document, item: str) -> None:

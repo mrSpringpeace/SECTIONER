@@ -14,8 +14,9 @@ from ..calc.area import Moments
 from ..geometry.curves import Edge, Frame, Pt, Region, Transform
 from ..i18n import tr
 from .assembly import Assembly
-from .document import Document, ModelError, Part, Placement
+from .document import OUTLINE, Document, ModelError, Part, Placement
 from .expr import ExprError, evaluate, names_in
+from .outline import build_outline
 from .shapes import BuiltShape, ShapeError, build_shape
 
 
@@ -114,7 +115,10 @@ def _number(text: str, values: dict[str, float], what: str) -> float:
 def build_local(part: Part, values: dict[str, float]) -> tuple[BuiltShape, dict[str, Pt]]:
     """Tvar dílu a jeho body v místních osách."""
     dims = tuple((k, _number(t, values, k)) for k, t in sorted(part.dims.items()) if t.strip())
-    shape = _cached_shape(part.kind, dims)
+    if part.kind == OUTLINE:
+        shape = build_outline(part.outline, lambda text: _number(text, values, tr("uzel")))
+    else:
+        shape = _cached_shape(part.kind, dims)
     points = dict(shape.points)
     for c in part.points:
         if c.base not in points:

@@ -1,0 +1,115 @@
+"""Volný obrys: z uzlů a oblouků sestaví tvar s trvale pojmenovanými hranami."""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from functools import lru_cache
+
+import shapely
+from shapely.geometry import Polygon
+
+from ..geometry.boolean import fine
+from ..geometry.curves import Arc, Contour, Edge, Line, Pt, Region, Segment
+from ..i18n import tr
+from .document import Outline
+from .shapes import BuiltShape, ShapeError
+
+# uzel s vyčíslenými souřadnicemi: jméno, jméno hrany, bod, průchozí bod, rádius
+_Node = tuple[str, str, Pt, Pt | None, float | None]
+
+
+def _arc_by_radius(p: Pt, q: Pt, r: float) -> Arc:
+    chord = math.dist(p, q)
+    size = abs(r)
+    if size < chord / 2 * (1 - 1e-9):
+        raise ShapeError(tr("Rádius {r} je menší než polovina vzdálenosti uzlů.", r=f"{size:g}"))
+    half = math.asin(min(1.0, chord / 2 / size))
+    side = 1 if r > 0 else -1
+    ty, tz = (q[0] - p[0]) / chord, (q[1] - p[1]) / chord
+    depth = size * math.cos(half) * side
+    center = ((p[0] + q[0]) / 2 - tz * depth, (p[1] + q[1]) / 2 + ty * depth)
+    return Arc(center, size, math.atan2(p[1] - center[1], p[0] - center[0]), 2 * half * side)
+
+
+def _arc_through(p: Pt, via: Pt, q: Pt) -> Arc:
+    ay, az, by, bz = via[0] - p[0], via[1] - p[1], q[0] - p[0], q[1] - p[1]
+    cross = 2 * (ay * bz - az * by)
+    scale = max(math.hypot(ay, az), math.hypot(by, bz))
+    if abs(cross) <= 1e-9 * scale**2:
+        raise ShapeError(tr("Oblouk nejde vést: jeho body leží v přímce."))
+    a, b = ay * ay + az * az, by * by + bz * bz
+    center = (p[0] + (bz * a - az * b) / cross, p[1] + (ay * b - by * a) / cross)
+    start = math.atan2(p[1] - center[1], p[0] - center[0])
+    end = math.atan2(q[1] - center[1], q[0] - center[0])
+    # průchozí bod vpravo od tětivy znamená oblouk proti směru hodin
+    sweep = (end - start) % (2 * math.pi) if cross > 0 else -((start - end) % (2 * math.pi))
+    return Arc(center, math.dist(center, p), start, sweep)
+
+
+def _segment(p: Pt, node: _Node) -> Segment:
+    _, _, q, via, r = node
+    if math.dist(p, q) < 1e-9:
+        raise ShapeError(tr("Dva sousední uzly leží na stejném místě."))
+    if via is not None:
+        return _arc_through(p, via, q)
+    return Line(p, q) if r is None else _arc_by_radius(p, q, r)
+
+
+def _loop(nodes: tuple[_Node, ...], ccw: bool) -> tuple[Contour, dict[str, Edge]]:
+    following = nodes[1:] + nodes[:1]
+    segments = [_segment(n[2], m) for n, m in zip(nodes, following, strict=True)]
+    names = [n[1] for n in nodes]
+    contour = Contour(tuple(segments))
+    if (contour.signed_area > 0) != ccw:
+        contour = contour.reversed()
+        names.reverse()
+    return contour, {name: Edge(s) for name, s in zip(names, contour.segments, strict=True)}
+
+
+def _ring(contour: Contour) -> Polygon:
+    points = contour.flatten(fine)
+    ring = Polygon(points) if len(points) > 2 else Polygon()
+    if ring.area < 1e-9:
+        raise ShapeError(tr("Obrys nemá žádnou plochu."))
+    if not ring.is_valid:
+        raise ShapeError(tr("Obrys protíná sám sebe."))
+    return ring
+
+
+@lru_cache(maxsize=512)
+def _build(loops: tuple[tuple[_Node, ...], ...]) -> BuiltShape:
+    contours, edges = [], {}
+    for i, nodes in enumerate(loops):
+        contour, named = _loop(nodes, ccw=i == 0)
+        contours.append(contour)
+        edges |= named
+    outer, *holes = [_ring(c) for c in contours]
+    for hole in holes:
+        if not outer.contains(hole):
+            raise ShapeError(tr("Díra neleží celá uvnitř obrysu."))
+    for i, hole in enumerate(holes):
+        if any(shapely.intersection(hole, h).area > 1e-9 for h in holes[:i]):
+            raise ShapeError(tr("Díry se překrývají."))
+    corners = {"origin": (0.0, 0.0), **{n[0]: n[2] for nodes in loops for n in nodes}}
+    return BuiltShape(Region(contours[0], tuple(contours[1:])), edges, corners)
+
+
+def build_outline(outline: Outline | None, number: Callable[[str], float]) -> BuiltShape:
+    """Sestaví tvar; ``number`` vyčíslí výraz."""
+    if outline is None or not outline.loops:
+        raise ShapeError(tr("Obrys nemá žádné uzly."))
+    loops = []
+    for nodes in outline.loops:
+        curved = any(n.arc for n in nodes)
+        if len(nodes) < (2 if curved else 3):
+            raise ShapeError(tr("Obrys potřebuje aspoň tři uzly."))
+        loop: list[_Node] = []
+        for n in nodes:
+            via = r = None
+            if n.arc and n.arc.via:
+                via = (number(n.arc.via[0]), number(n.arc.via[1]))
+            elif n.arc:
+                r = number(n.arc.r or "0")
+            loop.append((n.id, n.edge, (number(n.y), number(n.z)), via, r))
+        loops.append(tuple(loop))
+    return _build(tuple(loops))

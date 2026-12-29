@@ -1,0 +1,206 @@
+"""Soubor ``.sect``: JSON se zadáním průřezu a s hotovým obrysem pro jiné programy."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from ..i18n import tr
+from ..model.document import (
+    ArcSpec,
+    CustomPoint,
+    Document,
+    GeomRef,
+    Node,
+    Operation,
+    Outline,
+    Part,
+    Placement,
+)
+from ..model.expr import format_number
+from ..model.resolve import Resolved
+from .beamer import beamer_section
+from .files import write_text
+
+VERSION = 1
+
+
+class SectError(ValueError):
+    """Soubor nejde načíst; zpráva je určená uživateli."""
+
+
+# ── zápis ───────────────────────────────────────────────────────────────────
+
+def _compact(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _compact(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list | tuple):
+        return [_compact(v) for v in value]
+    return value
+
+
+def dumps(doc: Document, resolved: Resolved, joined: bool = True) -> str:
+    data: dict[str, Any] = {"format": "sect", "version": VERSION, "units": "mm", "name": doc.name, "model": {
+        "parameters": [{"name": k, "value": v} for k, v in doc.parameters.items()],
+        "parts": [_compact(asdict(p)) for p in doc.parts.values()],
+        "operations": [asdict(o) for o in doc.operations.values()],
+        "accepted": [list(pair) for pair in doc.accepted]}}
+    section = beamer_section(resolved, joined)
+    if section is not None:
+        data["section"] = section
+    return json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+
+
+def save_sect(path: str | os.PathLike, doc: Document, resolved: Resolved, joined: bool = True) -> bool:
+    """Uloží průřez. Vrátí False, když kvůli chybě v zadání chybí hotový obrys."""
+    text = dumps(doc, resolved, joined)
+    write_text(path, text)
+    return not resolved.errors and bool(resolved.assembly.top)
+
+
+# ── čtení ───────────────────────────────────────────────────────────────────
+
+class _Reader:
+    """Položka souboru s kontrolou typů; ``where`` popisuje místo pro hlášení."""
+
+    def __init__(self, data: Any, where: str):
+        if not isinstance(data, dict):
+            raise self.wrong(where)
+        self.data, self.where = data, where
+
+    @staticmethod
+    def wrong(where: str) -> SectError:
+        return SectError(tr("Soubor je poškozený: {where}.", where=where))
+
+    def text(self, key: str, default: str | None = None) -> str:
+        """Text nebo výraz; ručně psané soubory smí mít místo výrazu číslo."""
+        value = self.data.get(key, default)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return format_number(value)
+        if not isinstance(value, str):
+            raise self.wrong(f"{self.where}.{key}")
+        return value
+
+    def flag(self, key: str) -> bool:
+        value = self.data.get(key, False)
+        if not isinstance(value, bool):
+            raise self.wrong(f"{self.where}.{key}")
+        return value
+
+    def choice(self, key: str, allowed: tuple[str, ...], default: str | None = None) -> Any:
+        value = self.data.get(key, default)
+        if value not in allowed:
+            raise self.wrong(f"{self.where}.{key}")
+        return value
+
+    def items(self, key: str) -> list[Any]:
+        value = self.data.get(key, [])
+        if not isinstance(value, list):
+            raise self.wrong(f"{self.where}.{key}")
+        return value
+
+    def readers(self, key: str) -> list[_Reader]:
+        return [_Reader(v, f"{self.where}.{key}[{i}]") for i, v in enumerate(self.items(key))]
+
+    def child(self, key: str) -> _Reader | None:
+        value = self.data.get(key)
+        return None if value is None else _Reader(value, f"{self.where}.{key}")
+
+    def texts(self, key: str) -> list[str]:
+        value = self.items(key)
+        return [_Reader({"value": v}, f"{self.where}.{key}").text("value") for v in value]
+
+    def pair(self, key: str) -> tuple[str, str]:
+        value = self.texts(key)
+        if len(value) != 2:
+            raise self.wrong(f"{self.where}.{key}")
+        return value[0], value[1]
+
+
+def _placement(r: _Reader | None) -> Placement:
+    if r is None:
+        return Placement()
+    kind = r.choice("kind", ("origin", "point", "edge"), "origin")
+    t = r.child("target")
+    target = None
+    if t:
+        target = GeomRef(t.text("part"), t.text("name"), t.text("instance") if "instance" in t.data else None)
+    if kind != "origin" and target is None:
+        raise r.wrong(f"{r.where}.target")
+    return Placement(r.text("ref", "centroid"), kind, target, r.choice("datum", ("a", "mid", "b"), "mid"),
+                     r.text("d1", "0"), r.text("d2", "0"), r.text("angle", "0"),
+                     r.flag("relative_angle"), r.flag("mirror"))
+
+
+def _node(r: _Reader) -> Node:
+    a = r.child("arc")
+    arc = None
+    if a:
+        arc = ArcSpec(via=a.pair("via")) if "via" in a.data else ArcSpec(r=a.text("r"))
+    return Node(r.text("id"), r.text("edge"), r.text("y"), r.text("z"), arc)
+
+
+def _outline(r: _Reader | None) -> Outline | None:
+    if r is None:
+        return None
+    loops = []
+    for i, loop in enumerate(r.items("loops")):
+        holder = _Reader({"nodes": loop}, f"{r.where}.loops[{i}]")
+        loops.append([_node(n) for n in holder.readers("nodes")])
+    names = [x for loop in loops for n in loop for x in (n.id, n.edge)]
+    if len(set(names)) != len(names):
+        raise r.wrong(f"{r.where}.loops")
+    return Outline(loops)
+
+
+def _part(r: _Reader) -> Part:
+    dims = r.child("dims")
+    return Part(r.text("id"), r.text("name"), r.text("kind"),
+                {k: dims.text(k) for k in dims.data} if dims else {}, _placement(r.child("placement")),
+                [CustomPoint(p.text("name"), p.text("base", "centroid"), p.text("dy", "0"), p.text("dz", "0"))
+                 for p in r.readers("points")], _outline(r.child("outline")))
+
+
+def _by_key(items: list[tuple[str, Any]], where: str) -> dict[str, Any]:
+    out = dict(items)
+    if len(out) != len(items):
+        raise _Reader.wrong(where)
+    return out
+
+
+def loads(text: str) -> Document:
+    try:
+        raw = json.loads(text)
+    except (ValueError, RecursionError):
+        raise SectError(tr("Soubor není platný JSON.")) from None
+    if not isinstance(raw, dict) or raw.get("format") != "sect":
+        raise SectError(tr("Soubor není průřez SECTIONERu."))
+    version = raw.get("version")
+    if isinstance(version, int) and version > VERSION:
+        raise SectError(tr("Soubor uložila novější verze programu."))
+    if version != VERSION or "model" not in raw:
+        raise _Reader.wrong("version" if version != VERSION else "model")
+    m = _Reader(raw["model"], "model")
+    parts = _by_key([(p.id, p) for p in map(_part, m.readers("parts"))], "model.parts")
+    operations = [Operation(r.text("id"), r.text("name"),
+                            r.choice("kind", ("union", "difference", "intersection")),
+                            r.text("target"), r.texts("tools")) for r in m.readers("operations")]
+    named = _by_key([(o.id, o) for o in operations], "model.operations")
+    if set(named) & set(parts):
+        raise _Reader.wrong("model.operations")
+    return Document(
+        name=_Reader(raw, "").text("name", ""),
+        parameters=_by_key([(r.text("name"), r.text("value")) for r in m.readers("parameters")],
+                           "model.parameters"),
+        parts=parts, operations=named,
+        accepted=[_Reader({"pair": p}, "model.accepted").pair("pair") for p in m.items("accepted")])
+
+
+def load_sect(path: str | os.PathLike) -> Document:
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise SectError(tr("Soubor není průřez SECTIONERu.")) from None
+    return loads(text)

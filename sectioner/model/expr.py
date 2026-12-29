@@ -93,7 +93,7 @@ class _Parser:
             self.take()
             result = base ** self.unary()
             if isinstance(result, complex):
-                raise ExprError(tr("Výsledek není reálné číslo."))
+                raise ValueError
             return result
         return base
 
@@ -135,6 +135,30 @@ def evaluate(text: str, names: Mapping[str, float]) -> float:
     if not math.isfinite(value):
         raise ExprError(tr("Výraz nejde spočítat."))
     return value
+
+
+class _AnyName(dict):
+    """Kterýkoli parametr má nějakou hodnotu."""
+
+    def __contains__(self, name: object) -> bool:
+        return True
+
+    def __missing__(self, name: str) -> float:
+        return 1.0
+
+
+def check_syntax(text: str) -> None:
+    """Ověří jen zápis výrazu; na parametrech ani na hodnotě nezáleží."""
+    if not text.strip():
+        raise ExprError(tr("Pole je prázdné."))
+    try:
+        _Parser(text, _AnyName()).run()
+    except ExprError:
+        raise
+    except RecursionError:
+        raise ExprError(tr("Výraz nejde spočítat.")) from None
+    except (ArithmeticError, ValueError):
+        pass
 
 
 def names_in(text: str) -> set[str]:
