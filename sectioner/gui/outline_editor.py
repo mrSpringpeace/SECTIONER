@@ -93,10 +93,7 @@ class DrawTool(Tool):
         elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish()
         elif k == Qt.Key.Key_Backspace:
-            if self._via or self._arc:
-                self._arc, self._via = False, None
-            elif self.points:
-                self.points.pop()
+            self._take_back()
         elif k == Qt.Key.Key_A and self.points:
             self._arc, self._via = not self._arc, None
         elif e.text() and e.text() in "0123456789-.," and self.points:
@@ -128,6 +125,27 @@ class DrawTool(Tool):
         self.canvas.setFocus()
         if keep:
             self.add(self._pos)
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self.points)
+
+    def undo(self) -> None:
+        self.leave()
+        self._take_back()
+        self.canvas.setFocus()
+        self.canvas.tool_changed.emit()
+        self.canvas.update()
+
+    def _take_back(self) -> None:
+        if self._via or self._arc:
+            self._arc, self._via = False, None
+        elif self.points:
+            self.points.pop()
+
+    def model_changed(self) -> None:
+        if self.host and self.host not in self.session.resolved.parts:
+            self.canvas.set_tool()
 
     def leave(self) -> None:
         if self._entry:
@@ -277,8 +295,7 @@ class NodeTool(Tool):
         res, pid, node = self.session.resolved, self.part_id, self.chosen
         if e.key() == Qt.Key.Key_Escape:
             if self._drag:
-                self._drag, self.chosen = False, None
-                self.session.cancel_preview()
+                self.interrupt()
             else:
                 self.canvas.set_tool()
             return True
@@ -298,9 +315,20 @@ class NodeTool(Tool):
             return True
         return False
 
-    def leave(self) -> None:
+    @property
+    def can_undo(self) -> bool:
+        return self._drag
+
+    def undo(self) -> None:
+        self.interrupt()
+
+    def interrupt(self) -> None:
         if self._drag:
+            self._drag, self.chosen = False, None
             self.session.cancel_preview()
+
+    def leave(self) -> None:
+        self.interrupt()
 
     def paint(self, painter: QPainter) -> None:
         for name, p in self._nodes().items():

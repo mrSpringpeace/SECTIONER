@@ -54,6 +54,7 @@ class Canvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(320, 240)
         session.changed.connect(self._on_changed)
+        session.interrupted.connect(self._on_interrupted)
         session.torsion_changed.connect(self.update)
         session.selection_changed.connect(self._on_changed)
 
@@ -155,6 +156,9 @@ class Canvas(QWidget):
     def draw_outline(self, host: str | None = None) -> None:
         from .outline_editor import DrawTool
         self.set_tool(DrawTool(self, host, self.message.emit))
+
+    def _on_interrupted(self) -> None:
+        self.tool.interrupt()
 
     def _on_changed(self) -> None:
         self.tool.model_changed()

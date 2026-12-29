@@ -165,7 +165,7 @@ class MainWindow(QMainWindow):
         self.act_joined = a(tr("Pro BEAMER dotýkající se díly spojit"), self._set_joined,
                             checked=self.session.joined_export)
         self.act_quit = a(tr("Konec"), self.close)
-        self.act_undo = a(tr("Zpět"), self.session.undo, std.Undo, "undo")
+        self.act_undo = a(tr("Zpět"), self.undo, std.Undo, "undo")
         self.act_redo = a(tr("Znovu"), self.session.redo, "Ctrl+Y", "redo")
         self.act_copy = a(tr("Kopírovat díly"), self.copy, std.Copy)
         self.act_cut = a(tr("Vyjmout díly"), self.cut, std.Cut)
@@ -284,6 +284,7 @@ class MainWindow(QMainWindow):
         self.position.setText(f"y {p[0]:.3f}   z {p[1]:.3f} mm" if p else "")
 
     def _on_tool(self) -> None:
+        self.act_undo.setEnabled(self.session.history.can_undo or self.canvas.tool.can_undo)
         self.hint.setText(self.canvas.tool.hint or tr(
             "Díl přitáhnete myší k jinému · prostřední tlačítko posouvá · kolečko přibližuje · F zobrazí vše"))
 
@@ -292,7 +293,7 @@ class MainWindow(QMainWindow):
         name = s.path.name if s.path else tr("bez názvu")
         self.setWindowTitle(f"{name}[*] – SECTIONER")
         self.setWindowModified(h.is_dirty)
-        self.act_undo.setEnabled(h.can_undo)
+        self.act_undo.setEnabled(h.can_undo or self.canvas.tool.can_undo)
         self.act_redo.setEnabled(h.can_redo)
         self.act_undo.setText(tr("Zpět: {what}", what=h.undo_label) if h.can_undo else tr("Zpět"))
         self.act_redo.setText(tr("Znovu: {what}", what=h.redo_label) if h.can_redo else tr("Znovu"))
@@ -315,6 +316,12 @@ class MainWindow(QMainWindow):
         self.act_nodes.setEnabled(bool(one and one.kind == OUTLINE))
         self.act_hole.setEnabled(bool(one and one.kind == OUTLINE))
         self.act_to_catalog.setEnabled(bool(one and one.kind != OUTLINE))
+
+    def undo(self) -> None:
+        if self.canvas.tool.can_undo:
+            self.canvas.tool.undo()
+        else:
+            self.session.undo()
 
     def _home(self):
         """Nástroj výběru; rozdělaná práce jiného nástroje se zruší."""

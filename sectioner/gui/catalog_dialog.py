@@ -51,7 +51,7 @@ class CatalogDialog(QDialog):
     def __init__(self, items: list[CatalogItem], colors: dict, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Katalog profilů"))
-        self.resize(860, 560)
+        self.resize(960, 600)
         self.items = items
         self.search = QLineEdit(placeholderText=tr("Hledat označení nebo rozměr, třeba 1003 nebo 25.4"))
         self.search.setClearButtonEnabled(True)
@@ -78,8 +78,10 @@ class CatalogDialog(QDialog):
             row.setTextAlignment(3, Qt.AlignmentFlag.AlignRight)
             self.table.addTopLevelItem(row)
             self._rows.append((row, item, f"{item.standard} {item.code} {dims}".lower()))
-        for column in (0, 1):
+        self.table.header().setStretchLastSection(False)
+        for column in (0, 1, 3):
             self.table.resizeColumnToContents(column)
+        self.table.setMinimumWidth(620)
 
         self.preview = Preview(colors)
         self.about = QLabel(objectName="hint")

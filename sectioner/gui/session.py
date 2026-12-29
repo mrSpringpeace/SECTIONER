@@ -21,6 +21,7 @@ class Session(QObject):
     torsion_changed = Signal()
     selection_changed = Signal()
     refused = Signal(str)          # odmítnutá změna a důvod
+    interrupted = Signal()         # model se mění jinudy, rozdělané tažení má skončit
 
     def __init__(self, worker: Any = None, parent: QObject | None = None):
         super().__init__(parent)
@@ -108,7 +109,7 @@ class Session(QObject):
 
     def change(self, label: str, fn: Callable[[Document], Any], merge: str | None = None) -> str | None:
         """Provede úpravu jako jeden krok zpět. Když by přibyla chyba, model nechá být a vrátí důvod."""
-        self.cancel_preview()
+        self._interrupt()
         doc, resolved, error = self._tried(fn)
         if error is not None:
             self.refused.emit(error)
@@ -139,19 +140,24 @@ class Session(QObject):
         if self.is_previewing:
             self._show(self.history.document, self._base)
 
-    def undo(self) -> None:
+    def _interrupt(self) -> None:
+        self.interrupted.emit()
         self.cancel_preview()
+
+    def undo(self) -> None:
+        self._interrupt()
         if self.history.undo():
             self._show(self.history.document, resolve(self.history.document))
 
     def redo(self) -> None:
-        self.cancel_preview()
+        self._interrupt()
         if self.history.redo():
             self._show(self.history.document, resolve(self.history.document))
 
     # ── soubory ─────────────────────────────────────────────────────────────
 
     def reset(self, doc: Document | None = None, path: Path | None = None) -> None:
+        self._interrupt()
         self.history = History(doc or Document())
         self.path = path
         self.selection = []
@@ -164,7 +170,7 @@ class Session(QObject):
 
     def save(self, path: Path) -> bool:
         """Uloží průřez. Vrátí False, když kvůli chybě v zadání chybí obrys pro BEAMER."""
-        self.cancel_preview()
+        self._interrupt()
         complete = save_sect(path, self.document, self.resolved, self.joined_export)
         self.path = path
         self.history.mark_saved()

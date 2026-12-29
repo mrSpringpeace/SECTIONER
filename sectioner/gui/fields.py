@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from ..model.expr import ExprError, evaluate, format_number, is_plain_number
@@ -49,6 +49,14 @@ class CommitField(QLineEdit):
             mark_invalid(self, error)
         elif self._refused is not None:
             self.show_text(text)
+
+    def event(self, e: QEvent) -> bool:
+        """Zpět a Znovu patří poli jen při psaní, jinak celému průřezu."""
+        if e.type() == QEvent.Type.ShortcutOverride and self.text().strip() == self._shown and (
+                e.matches(QKeySequence.StandardKey.Undo) or e.matches(QKeySequence.StandardKey.Redo)):
+            e.ignore()
+            return False
+        return super().event(e)
 
     def keyPressEvent(self, e: QKeyEvent) -> None:
         if e.key() == Qt.Key.Key_Escape:

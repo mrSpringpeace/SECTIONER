@@ -37,7 +37,15 @@ class Tool:
     def double_click(self, e: QMouseEvent) -> None: ...
     def paint(self, painter: QPainter) -> None: ...
     def model_changed(self) -> None: ...
+    def interrupt(self) -> None: ...
     def leave(self) -> None: ...
+
+    @property
+    def can_undo(self) -> bool:
+        """Zda má nástroj rozdělanou práci, kterou krok zpět vrátí dřív než model."""
+        return False
+
+    def undo(self) -> None: ...
 
     def key(self, e: QKeyEvent) -> bool:
         return False
@@ -291,6 +299,17 @@ class SelectTool(Tool):
             self.nudge(dy * step, dz * step)
             return True
         return False
+
+    @property
+    def can_undo(self) -> bool:
+        return self._dragging
+
+    def undo(self) -> None:
+        self._cancel()
+
+    def interrupt(self) -> None:
+        if self._dragging:
+            self._cancel()
 
     def _cancel(self) -> None:
         self.session.cancel_preview()
