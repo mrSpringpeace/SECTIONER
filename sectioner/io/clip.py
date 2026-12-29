@@ -52,23 +52,27 @@ def copy_parts(doc: Document, resolved: Resolved, ids: Collection[str]) -> str:
 def _merge_parameters(doc: Document, new: Document) -> None:
     """Doplní chybějící parametry. Stejné jméno s jinou hodnotou dostane jméno nové."""
     names: dict[str, str] = {}
-    for name, text in new.parameters.items():
-        taken, base, i = name, name, 2
-        while taken in doc.parameters and doc.parameters[taken] != text:
-            taken, i = f"{base}_{i}", i + 1
-            while taken in new.parameters:
-                taken, i = f"{base}_{i}", i + 1
-        names[name] = taken
 
     def swap(text: str) -> str:
         for old, taken in names.items():
             if old != taken:
                 text = rename(text, old, taken)
         return text
+
+    def merge(name: str, above: tuple[str, ...] = ()) -> None:
+        if name in names or name in above:
+            return
+        for used in sorted(names_in(new.parameters[name]) & set(new.parameters)):
+            merge(used, (*above, name))          # stejný výraz se smí sloučit, jen když se sloučily i jeho vstupy
+        text, taken, i = swap(new.parameters[name]), name, 2
+        while doc.parameters.get(taken, text) != text or taken != name and taken in new.parameters:
+            taken, i = f"{name}_{i}", i + 1
+        names[name] = taken
+        doc.parameters.setdefault(taken, text)
+    for name in new.parameters:
+        merge(name)
     for part in new.parts.values():
         map_part_expressions(part, swap)
-    for name, text in new.parameters.items():
-        doc.parameters.setdefault(names[name], swap(text))
 
 
 def _copy_name(doc: Document, name: str) -> str:
@@ -104,5 +108,7 @@ def paste_parts(doc: Document, text: str) -> list[str]:
         doc.operations[op.id] = op
     for oid in new.operations:
         op = doc.operations[ids[oid]]
+        if not {op.target, *op.tools} <= set(ids):
+            raise ModelError(tr("Ve schránce nejsou díly SECTIONERu."))
         op.target, op.tools = ids[op.target], [ids[t] for t in op.tools]
     return [ids[pid] for pid in new.parts]

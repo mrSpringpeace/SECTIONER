@@ -223,6 +223,7 @@ class NodeTool(Tool):
         self.chosen: str | None = None
         self._hover: str | None = None
         self._drag = False
+        self._refusal: str | None = None
         self._message = message or (lambda _text: None)
         self.hint = tr("Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · "
                        "Delete smaže uzel · Esc konec úprav")
@@ -233,6 +234,8 @@ class NodeTool(Tool):
 
     def _nodes(self) -> dict[str, Pt]:
         outline = self.session.document.parts[self.part_id].outline
+        if outline is None:
+            return {}
         return {n.id: self._part.points[n.id] for loop in outline.loops for n in loop} if self._part else {}
 
     def _node_at(self, q: QPointF) -> str | None:
@@ -249,6 +252,9 @@ class NodeTool(Tool):
         return found
 
     def model_changed(self) -> None:
+        nodes = self._nodes() if self.part_id in self.session.document.parts else {}
+        self.chosen = self.chosen if self.chosen in nodes else None
+        self._hover = self._hover if self._hover in nodes else None
         part = self.session.document.parts.get(self.part_id)
         if part is None or part.outline is None or self.session.selection != [self.part_id]:
             self.canvas.set_tool()
@@ -271,13 +277,18 @@ class NodeTool(Tool):
             return
         if not self._drag and (e.position() - self._start).manhattanLength() < 4:
             return
-        self._drag = True
+        if not self._drag:
+            self._drag, self._base = True, self.session.resolved
         p, _ = self.canvas.snap_point(self.canvas.to_world(e.position()), e.modifiers(), skip=self.part_id)
-        local, node, pid = self._part.transform.inverse().apply(p), self.chosen, self.part_id
-        self.session.preview(lambda d: move_node(d, pid, node, local))
+        base, node, pid = self._base, self.chosen, self.part_id
+        local = base.parts[pid].transform.inverse().apply(p)
+        self._refusal = self.session.preview(lambda d: move_node(d, base, pid, node, local))
 
     def release(self, e: QMouseEvent) -> None:
-        if self._drag:
+        if self._drag and self._refusal:
+            self.session.cancel_preview()
+            self._message(self._refusal)
+        elif self._drag:
             self.session.commit_preview(tr("Posunutí uzlu"))
         self._drag = False
 

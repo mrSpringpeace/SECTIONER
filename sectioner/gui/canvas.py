@@ -143,8 +143,7 @@ class Canvas(QWidget):
     def set_tool(self, tool=None) -> None:
         """Přepne nástroj; bez argumentu se vrátí k výběru."""
         old, self.tool = self.tool, tool or self._home
-        if old is not self.tool:
-            old.leave()
+        old.leave()
         self.setCursor(self.tool.cursor)
         self.tool_changed.emit()
         self.update()

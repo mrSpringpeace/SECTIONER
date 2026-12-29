@@ -203,3 +203,16 @@ def test_marks_paint_for_every_state(session, canvas):
     assert not canvas.grab().isNull()
     session.reset(doc(part("a", "circle", d=30)))
     assert not canvas.grab().isNull() and math.isfinite(canvas.scale)
+
+
+def test_deleting_a_chain_keeps_the_rest_in_place(session, canvas):
+    chain = [part("a", "rect", b=60, h=4)]
+    for name, host in zip("bcde", "abcd", strict=True):
+        chain.append(part(name, "rect", on_edge(host, "top", "bottom.mid", 1, 0), b=30, h=3))
+    session.reset(doc(*chain))
+    before = {i: session.resolved.parts[i].points["centroid"] for i in "ce"}
+    session.select(["d", "a", "b"])
+    canvas._home.delete_selected()
+    assert list(session.document.parts) == ["c", "e"]
+    for i, p in before.items():
+        assert session.resolved.parts[i].points["centroid"] == pytest.approx(p, abs=1e-9)

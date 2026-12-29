@@ -26,6 +26,7 @@ class CommitField(QLineEdit):
         self._commit = commit
         self._shown = ""
         self._refused: str | None = None
+        self.is_retired = False
         self.editingFinished.connect(self.submit)
 
     def show_text(self, text: str) -> None:
@@ -34,6 +35,16 @@ class CommitField(QLineEdit):
             self.setText(text)
             self.setCursorPosition(0)
         mark_invalid(self, None)
+
+    def retire(self) -> None:
+        """Pole nahrazené jiným už nesmí nic zapsat, ani když při mizení ztratí kurzor."""
+        self.is_retired = True
+        self.blockSignals(True)
+
+    @property
+    def is_rejected(self) -> bool:
+        """V poli je text, který model nepřijal."""
+        return self._refused is not None and self.text().strip() == self._refused
 
     def submit(self) -> None:
         text = self.text().strip()
@@ -52,10 +63,12 @@ class CommitField(QLineEdit):
 
     def event(self, e: QEvent) -> bool:
         """Zpět a Znovu patří poli jen při psaní, jinak celému průřezu."""
-        if e.type() == QEvent.Type.ShortcutOverride and self.text().strip() == self._shown and (
-                e.matches(QKeySequence.StandardKey.Undo) or e.matches(QKeySequence.StandardKey.Redo)):
-            e.ignore()
-            return False
+        if e.type() == QEvent.Type.ShortcutOverride:
+            undo, redo = (e.matches(k) for k in (QKeySequence.StandardKey.Undo, QKeySequence.StandardKey.Redo))
+            typed = self.text().strip() != self._shown
+            if undo and not typed or redo and not self.isRedoAvailable():
+                e.ignore()
+                return False
         return super().event(e)
 
     def keyPressEvent(self, e: QKeyEvent) -> None:

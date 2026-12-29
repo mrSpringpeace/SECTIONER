@@ -48,7 +48,7 @@ def test_split_keeps_anchored_parts():
 def test_moving_respects_expressions():
     d = shape("0 0\nb 0\nb 10\n0 10")
     d.parameters["b"] = "60"
-    move_node(d, "o", "n2", (70, -5))
+    move_node(d, resolve(d), "o", "n2", (70, -5))
     n = d.parts["o"].outline.loops[0][1]
     assert (n.y, n.z) == ("b", "-5")
 

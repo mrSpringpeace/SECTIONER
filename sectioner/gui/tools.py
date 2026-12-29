@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 from ..geometry.curves import Pt
 from ..i18n import tr
 from ..model.document import Document, GeomRef, Placement
-from ..model.edit import all_dependents, delete_operation, delete_part, move_by
+from ..model.edit import all_dependents, delete_part, dependents, move_by
 from ..model.expr import check_syntax, format_number, is_plain_number
 from ..model.resolve import ResolvedPart, resolve
 from ..model.snapping import Grab, Snap, drag, is_locked
@@ -140,6 +140,7 @@ class SelectTool(Tool):
         self._hover: str | None = None
         self._entry: NumberEntry | None = None
         self._bad_entry = False
+        self._refusal: str | None = None         # proč poslední poloha nejde použít
 
     @property
     def wants_tab(self) -> bool:                  # type: ignore[override]
@@ -210,8 +211,18 @@ class SelectTool(Tool):
                 return
             self._dragging = True
             self._base = (self.session.document, self.session.resolved)
+            self._grab_root()
             self.canvas.tool_changed.emit()
         self._drag_to(q, e.modifiers())
+
+    def _grab_root(self) -> None:
+        """Když díl nese jiný vybraný díl, táhne se ten; jinak by se posunul dvakrát."""
+        me = self._grab.part
+        for i in self.session.selected_parts:
+            if i != me and me in all_dependents(self._base[0], i) and i in self._base[1].parts:
+                me = i
+        if me != self._grab.part:
+            self._grab = Grab(me, self._grab.start)
 
     def _companions(self) -> list[str]:
         """Další vybrané díly, které se samy nehýbou s některým jiným taženým dílem."""
@@ -228,7 +239,7 @@ class SelectTool(Tool):
             pos = (pos[0], start[1]) if abs(dy) >= abs(dz) else (start[0], pos[1])
         others = self._companions()
         self._placement, self._snap = drag(doc, res, self._grab, pos, self.canvas.snap_options(modifiers), others)
-        self._apply(self._placement, others)
+        self._refusal = self._apply(self._placement, others)
 
     def _apply(self, placement: Placement, others: list[str]) -> str | None:
         doc, res = self._base
@@ -252,7 +263,11 @@ class SelectTool(Tool):
         if self._band is not None:
             self._select_in_band(e)
         elif self._dragging:
-            self.session.commit_preview(tr("Posunutí"))
+            if self._refusal:
+                self.session.cancel_preview()
+                self.canvas.message.emit(self._refusal)
+            else:
+                self.session.commit_preview(tr("Posunutí"))
         self._reset()
         self.canvas.tool_changed.emit()
         self.canvas.update()
@@ -372,20 +387,28 @@ class SelectTool(Tool):
         self.session.change(tr("Zrcadlení") if mirror else tr("Otočení"), fn)
 
     def delete_selected(self) -> None:
-        chosen = list(self.session.selection)
+        """Smaže vybrané díly, s operací i její díly."""
+        chosen = self.session.selected_parts
         if not chosen:
             return
+        doc = self.session.history.document
+        freed = dict.fromkeys(doc.label(i) for c in chosen for i in dependents(doc, c) if i not in chosen)
 
         def fn(d: Document) -> None:
-            for item in chosen:
-                if item in d.operations:
-                    delete_operation(d, item)
-                elif item in d.parts:
-                    delete_part(d, resolve(d), item)
-        self.session.change(tr("Smazání"), fn)
+            res = resolve(d)                     # mazáním se polohy ostatních dílů nemění
+            for pid in chosen:
+                delete_part(d, res, pid)
+        if not self.session.change(tr("Smazání"), fn) and freed:
+            self.canvas.message.emit(tr("Už nejsou ukotvené, zůstaly na místě: {names}.", names=", ".join(freed)))
+
+    def model_changed(self) -> None:
+        part = self._single()
+        if self._hover and (part is None or self._hover not in part.points):
+            self._hover = None
 
     def leave(self) -> None:
-        self._cancel()
+        if self._dragging or self._band is not None or self._grab is not None:
+            self._cancel()
 
     # ── kreslení ────────────────────────────────────────────────────────────
 
@@ -487,7 +510,8 @@ class InsertTool(SelectTool):
             self._start(e.modifiers())
             return True
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.session.preview(lambda d: d.parts.__setitem__(self._part.id, self._part))
+            if not self.session.is_previewing:   # kurzor na plátně ještě nebyl
+                self.session.preview(lambda d: d.parts.__setitem__(self._part.id, self._part))
             self._keep()
             return True
         if e.text() and e.text() in "0123456789-.," and self._placement is None:
@@ -526,10 +550,17 @@ class PickTool(Tool):
                      else tr("Ukažte bod nebo hranu jiného dílu · Esc zruší"))
         self._callback = callback
         self._own = own
+        self._for = part
         taboo = all_dependents(self.session.document, part)
         self._parts = [part] if own else [i for i in self.session.resolved.parts if i not in taboo]
         self._found: tuple[GeomRef, bool] | None = None
         self._pos = QPointF()
+
+    def model_changed(self) -> None:
+        if self.session.selection != [self._for]:
+            self.canvas.set_tool()
+        elif self._found and self._found[0].part not in self.session.resolved.parts:
+            self._found = None
 
     def _candidates(self):
         for pid in self._parts:

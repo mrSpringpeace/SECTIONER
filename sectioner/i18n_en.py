@@ -17,6 +17,8 @@ EN: dict[str, str] = {
     "Díl „{name}“, na kterém kotví, má chybu.": "Part “{name}” it is anchored to has an error.",
     "Díl, na kterém kotví, neexistuje.": "The part it is anchored to does not exist.",
     "Díly jsou ukotvené do kruhu: {names}.": "Parts are anchored in a loop: {names}.",
+    "Díly s chybou nejde kopírovat: {names}.": "Parts with an error cannot be copied: {names}.",
+    "Díly, které se dotýkají, působí jako jeden celek.": "Parts in contact act as a single body.",
     "Díly nejsou spojené v jeden celek.": "The parts do not form a single body.",
     "Díra": "Hole",
     "Díra neleží celá uvnitř obrysu.": "The hole is not entirely inside the outline.",
@@ -27,6 +29,7 @@ EN: dict[str, str] = {
     "Hlavní osy": "Principal axes",
     "Hledat označení nebo rozměr, třeba 1003 nebo 25.4": "Search a code or a dimension, e.g. 1003 or 25.4",
     "Je prázdný nebo má chybu v zadání.": "It is empty or its definition has an error.",
+    "Je v něm otevřený průřez, vyberte jiné jméno.": "It holds the open section, choose another name.",
     "Je to záměr": "Intended",
     "Jeden uzel na řádek: y z\narc y z r rádius – oblouk do uzlu\narc y z via y z – oblouk přes bod\n"
     "hole – dál následuje díra":
@@ -68,6 +71,8 @@ EN: dict[str, str] = {
     "Neznámý parametr „{name}“.": "Unknown parameter “{name}”.",
     "Neznámý tvar „{kind}“.": "Unknown shape “{kind}”.",
     "Nečekané „{char}“.": "Unexpected “{char}”.",
+    "Neuloženo: opravte označené pole, nebo ho klávesou Esc vraťte.":
+        "Not saved: correct the marked field, or press Esc in it to revert.",
     "Nový": "New",
     "Nový parametr": "New parameter",
     "Nápověda": "Help",
@@ -149,8 +154,13 @@ EN: dict[str, str] = {
     "Soubor není v milimetrech.": "The file is not in millimetres.",
     "Soubor uložila novější verze programu.": "The file was saved by a newer version of the program.",
     "Soubor {name} nejde otevřít.": "File {name} cannot be opened.",
+    "Soubor {name} už existuje. Přepsat?": "File {name} already exists. Overwrite it?",
     "Soubor {name} nejde uložit.": "File {name} cannot be saved.",
     "Soustava rovnic pro krut nemá spolehlivé řešení.": "The torsion equations have no reliable solution.",
+    "Součet za díly, které se jen dotýkají. Překryté díly se počítají jako jeden.":
+        "Sum over parts that merely touch. Overlapping parts count as one.",
+    "Statický moment plochy nad osou y v těžišti.": "First moment of the area above the centroidal y axis.",
+    "Statický moment plochy vedle osy z v těžišti.": "First moment of the area beside the centroidal z axis.",
     "Světlý": "Light",
     "Tažené profily": "Extruded profiles",
     "Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · Delete smaže uzel · "
@@ -179,6 +189,7 @@ EN: dict[str, str] = {
     "Uloženo. Pro BEAMER v souboru chybí obrys, protože průřez je prázdný nebo má chybu.":
         "Saved. The file has no outline for BEAMER because the section is empty or has an error.",
     "Uložit": "Save",
+    "Už nejsou ukotvené, zůstaly na místě: {names}.": "No longer anchored, left in place: {names}.",
     "Uložit jako…": "Save as…",
     "Uložit pro BEAMER": "Save for BEAMER",
     "Uložit pro BEAMER…": "Save for BEAMER…",
@@ -241,7 +252,7 @@ EN: dict[str, str] = {
     "dolní pásnice": "bottom flange",
     "dolní vlákno": "bottom fibre",
     "dotyk jen v bodě, díly nejsou spojené": "contact in a single point, parts are not joined",
-    "díly každý zvlášť": "each part on its own",
+    "díly nespojené": "parts not joined",
     "díly spojené v celek": "parts joined together",
     "horní hrana": "top edge",
     "horní pásnice": "top flange",
@@ -264,6 +275,7 @@ EN: dict[str, str] = {
     "nejmenší moment": "smallest moment",
     "největší moment": "largest moment",
     "nespočteno": "not computed",
+    "největší statický moment": "largest first moment",
     "nástroj": "tool",
     "oblouk se píše „arc y z r rádius“ nebo „arc y z via y z“.":
         "an arc is written “arc y z r radius” or “arc y z via y z”.",
@@ -299,7 +311,6 @@ EN: dict[str, str] = {
     "rozměry [mm]": "dimensions [mm]",
     "rádius v koutě": "fillet radius",
     "smyková plocha": "shear area",
-    "statický moment poloviny": "first moment of the half",
     "stojina": "web",
     "stojiny": "of the web",
     "střed": "middle",

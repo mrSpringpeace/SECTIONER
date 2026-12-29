@@ -7,9 +7,10 @@ from copy import deepcopy
 from ..geometry.curves import Arc, Pt
 from ..i18n import tr
 from .document import ArcSpec, Document, ModelError, Node, Outline
-from .edit import replace_outline
+from .edit import rebase, replace_outline
 from .expr import format_number, is_plain_number
-from .resolve import Resolved
+from .resolve import Resolved, build_local
+from .shapes import ShapeError
 
 
 def coordinate(value: float) -> str:
@@ -45,13 +46,20 @@ def find_node(outline: Outline, node_id: str) -> tuple[list[Node], int]:
     raise ModelError(tr("Uzel v obrysu není."))
 
 
-def move_node(doc: Document, part_id: str, node_id: str, local: Pt) -> None:
-    """Přesune uzel. Souřadnici danou výrazem nechá být."""
+def move_node(doc: Document, resolved: Resolved, part_id: str, node_id: str, local: Pt) -> None:
+    """Přesune uzel. Souřadnici danou výrazem nechá být, ostatní uzly zůstanou na místě."""
     loop, i = find_node(doc.parts[part_id].outline, node_id)
     if is_plain_number(loop[i].y):
         loop[i].y = coordinate(local[0])
     if is_plain_number(loop[i].z):
         loop[i].z = coordinate(local[1])
+    part = doc.parts[part_id]
+    try:
+        ref = build_local(part, resolved.values)[1].get(part.placement.ref)
+    except (ShapeError, ModelError):
+        return                              # chybu ohlásí vyhodnocení celého průřezu
+    if ref is None or math.dist(ref, resolved.parts[part_id].local_points[part.placement.ref]) > 1e-9:
+        part.placement = rebase(doc, resolved, part_id, ref="origin")
 
 
 def split_edge(doc: Document, resolved: Resolved, part_id: str, edge: str, world: Pt) -> str:

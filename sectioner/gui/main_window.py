@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QSize, Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,6 +29,7 @@ from ..model.shapes import SHAPES
 from . import theme
 from .canvas import Canvas
 from .catalog_dialog import CatalogDialog
+from .fields import CommitField
 from .icons import action_icon, shape_icon
 from .parts_panel import OPERATIONS, PartsPanel
 from .results_panel import ResultsPanel
@@ -36,7 +37,6 @@ from .session import Session
 from .settings import Settings, catalog_dir
 from .tools import InsertTool, PickTool
 
-MIME = "application/x-sectioner-parts"
 THEMES = {"grey": "Šedý", "light": "Světlý", "dark": "Tmavý", "system": "Podle Windows"}
 
 
@@ -99,7 +99,7 @@ class MainWindow(QMainWindow):
             self.split.addWidget(w)
         self.split.setStretchFactor(1, 1)
         self.split.setCollapsible(1, False)
-        self.split.setSizes([310, 720, 330])
+        self.split.setSizes([360, 690, 330])
         state = self.settings.raw("split")
         if state:
             self.split.restoreState(state)
@@ -138,7 +138,8 @@ class MainWindow(QMainWindow):
         self._on_tool()
 
     def _action(self, text: str, run, keys: str | QKeySequence.StandardKey | None = None, icon: str = "",
-                checked: bool | None = None) -> QAction:
+                checked: bool | None = None, in_field: bool = False) -> QAction:
+        """Akce okna. Rozepsané pole se před ní potvrdí, pokud nepatří právě jemu (``in_field``)."""
         action = QAction(text, self)
         if keys is not None:
             action.setShortcut(QKeySequence(keys))
@@ -149,7 +150,7 @@ class MainWindow(QMainWindow):
             action.setChecked(checked)
             action.toggled.connect(run)
         else:
-            action.triggered.connect(lambda _=False: run())
+            action.triggered.connect(lambda _=False: (in_field or self.finish_editing(), run()))
         shown = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
         action.setToolTip(f"{text.replace('&', '')}  ({shown})" if shown else text.replace("&", ""))
         self.addAction(action)
@@ -167,12 +168,12 @@ class MainWindow(QMainWindow):
         self.act_quit = a(tr("Konec"), self.close)
         self.act_undo = a(tr("Zpět"), self.undo, std.Undo, "undo")
         self.act_redo = a(tr("Znovu"), self.session.redo, "Ctrl+Y", "redo")
-        self.act_copy = a(tr("Kopírovat díly"), self.copy, std.Copy)
-        self.act_cut = a(tr("Vyjmout díly"), self.cut, std.Cut)
-        self.act_paste = a(tr("Vložit díly"), self.paste, std.Paste)
+        self.act_copy = a(tr("Kopírovat díly"), self.copy, std.Copy, in_field=True)
+        self.act_cut = a(tr("Vyjmout díly"), self.cut, std.Cut, in_field=True)
+        self.act_paste = a(tr("Vložit díly"), self.paste, std.Paste, in_field=True)
         self.act_duplicate = a(tr("Zdvojit"), self.duplicate, "Ctrl+D")
         self.act_delete = a(tr("Smazat"), lambda: self._home().delete_selected())
-        self.act_all = a(tr("Vybrat vše"), self.select_all, std.SelectAll)
+        self.act_all = a(tr("Vybrat vše"), self.select_all, std.SelectAll, in_field=True)
         self.act_turn = a(tr("Otočit o 90°") + "\tR", lambda: self._home().turn_selected())
         self.act_mirror = a(tr("Zrcadlit") + "\tM", lambda: self._home().turn_selected(mirror=True))
         self.act_fit = a(tr("Zobrazit vše") + "\tF", self.canvas.fit, icon="fit")
@@ -266,6 +267,7 @@ class MainWindow(QMainWindow):
     def set_look(self, key: str, value: str) -> None:
         """Změna motivu nebo jazyka; okno se přestaví se stejným průřezem."""
         self.settings.set(key, value)
+        self.finish_editing()
         self.canvas.set_tool()
         set_language(self.settings.text("language", "cs"))
         self._apply_theme()
@@ -313,9 +315,19 @@ class MainWindow(QMainWindow):
         for action in (self.act_copy, self.act_cut, self.act_duplicate, self.act_delete, self.act_turn,
                        self.act_mirror):
             action.setEnabled(bool(chosen))
-        self.act_nodes.setEnabled(bool(one and one.kind == OUTLINE))
-        self.act_hole.setEnabled(bool(one and one.kind == OUTLINE))
-        self.act_to_catalog.setEnabled(bool(one and one.kind != OUTLINE))
+        built = bool(one and one.id in self.session.resolved.parts)
+        self.act_nodes.setEnabled(built and one.kind == OUTLINE)
+        self.act_hole.setEnabled(built and one.kind == OUTLINE)
+        self.act_to_catalog.setEnabled(built and one.kind != OUTLINE)
+
+    def finish_editing(self) -> bool:
+        """Potvrdí rozepsané hodnoty; False, když některou model nepřijal."""
+        self.parts.tree.finish_editing()
+        for field in self.findChildren(CommitField):
+            if not field.is_retired:             # předchozí potvrzení mohlo pole nahradit novými
+                field.submit()
+        good = self.parts.card.finish_editing()
+        return good and not any(f.is_rejected for f in self.findChildren(CommitField) if not f.is_retired)
 
     def undo(self) -> None:
         if self.canvas.tool.can_undo:
@@ -449,30 +461,37 @@ class MainWindow(QMainWindow):
         getattr(w, method)()
         return True
 
+    def _copied(self) -> str:
+        """Vybrané díly jako text; díl s chybou nejde zkopírovat celý, proto se odmítne."""
+        self.canvas.set_tool()
+        s = self.session
+        bad = [s.document.label(i) for i in s.selected_parts if i not in s.resolved.parts]
+        if bad:
+            self.show_message(tr("Díly s chybou nejde kopírovat: {names}.", names=", ".join(bad)))
+        return copy_parts(s.document, s.resolved, s.selected_parts) if s.selected_parts and not bad else ""
+
+    def _copy_selection(self) -> bool:
+        text = self._copied()
+        if text:
+            QApplication.clipboard().setText(text)      # QMimeData z Pythonu ve schránce shodí ukončení programu
+        return bool(text)
+
     def copy(self) -> None:
-        if self._field_has_focus("copy") or not self.session.selected_parts:
-            return
-        text = copy_parts(self.session.document, self.session.resolved, self.session.selected_parts)
-        data = QMimeData()
-        data.setText(text)
-        data.setData(MIME, text.encode("utf-8"))
-        QApplication.clipboard().setMimeData(data)
+        if not self._field_has_focus("copy"):
+            self._copy_selection()
 
     def cut(self) -> None:
-        if not self._field_has_focus("cut"):
-            self.copy()
+        if not self._field_has_focus("cut") and self._copy_selection():
             self._home().delete_selected()
 
     def paste(self) -> None:
         if self._field_has_focus("paste"):
             return
-        data = QApplication.clipboard().mimeData()
-        text = bytes(data.data(MIME)).decode("utf-8", "replace") if data.hasFormat(MIME) else data.text()
-        self._paste_text(text, tr("Vložení dílu"))
+        self._paste_text(QApplication.clipboard().text(), tr("Vložení dílu"))
 
     def duplicate(self) -> None:
-        if self.session.selected_parts:
-            text = copy_parts(self.session.document, self.session.resolved, self.session.selected_parts)
+        text = self._copied()
+        if text:
             self._paste_text(text, tr("Zdvojení"))
 
     def _paste_text(self, text: str, label: str) -> None:
@@ -490,6 +509,7 @@ class MainWindow(QMainWindow):
 
     def select_all(self) -> None:
         if not self._field_has_focus("selectAll"):
+            self.canvas.set_tool()
             self.session.select([*self.session.resolved.assembly.top])
 
     # ── soubory ─────────────────────────────────────────────────────────────
@@ -500,9 +520,7 @@ class MainWindow(QMainWindow):
     def may_discard(self) -> bool:
         """Zeptá se na neuložené změny; False znamená nic nedělat."""
         self.canvas.set_tool()
-        focus = QApplication.focusWidget()
-        if focus is not None and self.isAncestorOf(focus):
-            focus.clearFocus()                   # rozepsaná hodnota se potvrdí
+        self.finish_editing()
         if not self.session.history.is_dirty:
             return True
         box = QMessageBox(QMessageBox.Icon.Question, "SECTIONER", tr("Uložit změny v průřezu?"), parent=self)
@@ -531,6 +549,7 @@ class MainWindow(QMainWindow):
     def open_path(self, path: Path) -> bool:
         if not self.may_discard():
             return False
+        path = path.absolute()
         try:
             self.session.open(path)
         except (OSError, ValueError) as e:
@@ -555,16 +574,27 @@ class MainWindow(QMainWindow):
 
     def save_as(self) -> bool:
         start = self.session.path or Path(self._folder()) / f"{tr('průřez')}.sect"
-        path, _ = QFileDialog.getSaveFileName(self, tr("Uložit průřez"), str(start),
-                                              tr("Průřez SECTIONER") + " (*.sect)")
-        if not path:
-            return False
-        return self._save_to(Path(path) if path.lower().endswith(".sect") else Path(path + ".sect"))
+        path = self._ask_path(tr("Uložit průřez"), start, tr("Průřez SECTIONER") + " (*.sect)", ".sect")
+        return path is not None and self._save_to(path)
+
+    def _ask_path(self, title: str, start: Path, kinds: str, suffix: str) -> Path | None:
+        """Soubor k zápisu. Na přepsání se dialog ptá sám, kromě jména s doplněnou příponou."""
+        name, _ = QFileDialog.getSaveFileName(self, title, str(start), kinds)
+        if not name:
+            return None
+        if name.lower().endswith(suffix):
+            return Path(name)
+        path = Path(name + suffix)
+        if path.exists() and QMessageBox.question(
+                self, "SECTIONER", tr("Soubor {name} už existuje. Přepsat?", name=path.name)
+        ) != QMessageBox.StandardButton.Yes:
+            return None
+        return path
 
     def _save_to(self, path: Path) -> bool:
-        focus = QApplication.focusWidget()
-        if focus is not None and hasattr(focus, "submit"):
-            focus.submit()
+        if not self.finish_editing():
+            self.show_message(tr("Neuloženo: opravte označené pole, nebo ho klávesou Esc vraťte."))
+            return False
         try:
             complete = self.session.save(path)
         except OSError as e:
@@ -576,18 +606,23 @@ class MainWindow(QMainWindow):
         return True
 
     def export_beamer(self) -> None:
+        self.canvas.set_tool()
         if self.session.properties is None:
             self._complain(tr("Průřez nejde uložit pro BEAMER."), tr("Je prázdný nebo má chybu v zadání."))
             return
         name = self.session.path.stem if self.session.path else tr("průřez")
-        path, _ = QFileDialog.getSaveFileName(self, tr("Uložit pro BEAMER"),
-                                              str(Path(self._folder()) / f"{name}.json"), "JSON (*.json)")
-        if not path:
+        path = self._ask_path(tr("Uložit pro BEAMER"), Path(self._folder()) / f"{name}.json", "JSON (*.json)",
+                              ".json")
+        if path is None:
+            return
+        if self.session.path and path.resolve() == self.session.path.resolve():
+            self._complain(tr("Soubor {name} nejde uložit.", name=path.name),
+                           tr("Je v něm otevřený průřez, vyberte jiné jméno."))
             return
         try:
-            save_beamer(path, Path(path).stem, self.session.resolved, self.session.joined_export)
+            save_beamer(path, path.stem, self.session.resolved, self.session.joined_export)
         except OSError as e:
-            self._complain(tr("Soubor {name} nejde uložit.", name=Path(path).name), str(e))
+            self._complain(tr("Soubor {name} nejde uložit.", name=path.name), str(e))
             return
         self.show_message(tr("Uloženo."))
 

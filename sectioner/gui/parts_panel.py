@@ -7,12 +7,14 @@ from dataclasses import replace
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -26,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from ..io.text import TextError, format_outline, parse_outline
-from ..model.document import OUTLINE, CustomPoint, Document, GeomRef
+from ..model.document import OUTLINE, CustomPoint, Document, GeomRef, Outline
 from ..model.edit import (
     all_dependents,
     delete_parameter,
@@ -56,7 +58,9 @@ def source_texts() -> list[str]:
 
 
 def kind_label(kind: str) -> str:
-    return tr("Volný tvar") if kind == OUTLINE else tr(SHAPES[kind].label)
+    if kind == OUTLINE:
+        return tr("Volný tvar")
+    return tr(SHAPES[kind].label) if kind in SHAPES else kind
 
 
 class PartsTree(QTreeWidget):
@@ -79,7 +83,8 @@ class PartsTree(QTreeWidget):
 
     def refresh(self) -> None:
         doc, errors = self.session.document, self.session.resolved.errors
-        state = ([(p.id, p.name, p.kind, errors.get(p.id)) for p in doc.parts.values()],
+        settled = self.session.history.document.parts          # vkládaný díl ještě není co upravovat
+        state = ([(p.id, p.name, p.kind, errors.get(p.id)) for p in doc.parts.values() if p.id in settled],
                  [(o.id, o.name, o.kind, o.target, *o.tools, errors.get(o.id)) for o in doc.operations.values()])
         if state == self._shown:
             return
@@ -129,6 +134,13 @@ class PartsTree(QTreeWidget):
                 self.scrollToItem(self.items[self.session.selection[-1]])
         self.viewport().update()
 
+    def finish_editing(self) -> None:
+        """Potvrdí rozepsané jméno."""
+        for editor in self.viewport().findChildren(QLineEdit):
+            if self.state() == QAbstractItemView.State.EditingState:
+                self.commitData(editor)
+                self.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+
     def _renamed(self, node: QTreeWidgetItem, column: int) -> None:
         item, name = node.data(0, Qt.ItemDataRole.UserRole), node.text(0).strip()
         doc = self.session.document
@@ -143,11 +155,14 @@ class PartsTree(QTreeWidget):
 
 class OutlineText(QPlainTextEdit):
     confirmed = Signal()
+    reverted = Signal()
 
     def keyPressEvent(self, e: QKeyEvent) -> None:
         ctrl = e.modifiers() & Qt.KeyboardModifier.ControlModifier
         if ctrl and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.confirmed.emit()
+        elif e.key() == Qt.Key.Key_Escape:
+            self.reverted.emit()
         else:
             super().keyPressEvent(e)
 
@@ -173,7 +188,7 @@ class PartCard(QWidget):
 
     def refresh(self) -> None:
         chosen, doc = self.session.selection, self.session.document
-        pid = chosen[0] if len(chosen) == 1 and chosen[0] in doc.parts else None
+        pid = chosen[0] if len(chosen) == 1 and chosen[0] in self.session.history.document.parts else None
         part = doc.parts.get(pid) if pid else None
         shape = part and (pid, part.kind, part.placement.kind, [c.name for c in part.points])
         if shape != self._built or self._body is None:
@@ -184,6 +199,8 @@ class PartCard(QWidget):
 
     def _rebuild(self, count: int) -> None:
         if self._body is not None:
+            for field in self._body.findChildren(CommitField):
+                field.retire()
             self._body.hide()
             self._layout.removeWidget(self._body)
             self._body.deleteLater()
@@ -207,7 +224,7 @@ class PartCard(QWidget):
         self._title(kind_label(part.kind))
         if part.kind == OUTLINE:
             self._outline_rows()
-        else:
+        elif part.kind in SHAPES:
             for d in SHAPES[part.kind].dims:
                 field = ExprField(lambda text, key=d.key: self._set_dim(key, text))
                 field.edit.setPlaceholderText(tr(d.hint) if d.hint else "")
@@ -219,6 +236,8 @@ class PartCard(QWidget):
             button = QPushButton(tr("Převést na volný tvar"))
             button.setToolTip(tr("Rozměry nahradí body, které jdou upravovat jednotlivě."))
             button.clicked.connect(self.convert)
+            button.setEnabled(self.part_id in self.session.resolved.parts)
+            self.convert_button = button
             self._grid.addWidget(button, self._row, 0, 1, 3)
             self._row += 1
         self._grid.setRowStretch(self._row, 1)
@@ -287,23 +306,24 @@ class PartCard(QWidget):
         for c in points:
             name = CommitField(lambda text, c=c.name: self._rename_point(c, text))
             base = self._combo(lambda key, c=c.name: self._edit_point(c, base=key))
+            name.setMinimumWidth(50)
             row = QWidget()
             line = QHBoxLayout(row)
-            line.setContentsMargins(0, 0, 0, 0)
-            line.addWidget(base, 2)
+            line.setContentsMargins(0, 0, 0, 6)
             self.point_fields[c.name, "name"], self.point_fields[c.name, "base"] = name, base
             for key in ("dy", "dz"):
                 field = ExprField(lambda text, c=c.name, key=key: self._edit_point(c, **{key: text or "0"}))
                 field.edit.setMinimumWidth(36)
-                field.edit.setPlaceholderText(key)
                 self.point_fields[c.name, key] = field
+                line.addWidget(QLabel({"dy": "Δy", "dz": "Δz"}[key]))
                 line.addWidget(field, 1)
             drop = QToolButton(text="×", toolTip=tr("Smazat bod"))
             drop.clicked.connect(lambda _=False, c=c.name: self.delete_point(c))
             self._grid.addWidget(name, self._row, 0)
-            self._grid.addWidget(row, self._row, 1)
+            self._grid.addWidget(base, self._row, 1)
             self._grid.addWidget(drop, self._row, 2)
-            self._row += 1
+            self._grid.addWidget(row, self._row + 1, 1, 1, 2)
+            self._row += 2
         add = QPushButton(tr("+ Přidat bod"))
         add.clicked.connect(self.add_point)
         self._grid.addWidget(add, self._row, 0, 1, 3)
@@ -325,6 +345,7 @@ class PartCard(QWidget):
         apply = QPushButton(tr("Použít text  (Ctrl+Enter)"))
         apply.clicked.connect(self.apply_text)
         self.text.confirmed.connect(self.apply_text)
+        self.text.reverted.connect(self.revert_text)
         self._grid.addWidget(apply, self._row + 2, 0, 1, 3)
         self._row += 3
         self._text_shown: str | None = None
@@ -351,12 +372,14 @@ class PartCard(QWidget):
         for key, field in self.dims.items():
             field.show_text(part.dims.get(key, ""), values)
         if part.kind == OUTLINE:
-            text = format_outline(part.outline)
+            text = format_outline(part.outline or Outline())
             if text != self._text_shown:
                 self._text_shown = text
                 self.text.setPlainText(text)
                 self._explain(None)
         built = res.parts.get(self.part_id)
+        if part.kind != OUTLINE:
+            self.convert_button.setEnabled(built is not None)
         names = list(built.points) if built else [p.ref]
         self._options(self.ref, [(point_label(n), n) for n in names], p.ref)
         taboo = all_dependents(doc, self.part_id)
@@ -417,6 +440,13 @@ class PartCard(QWidget):
         pid, res = self.part_id, self.session.resolved
         if pid in res.parts:
             self._change(tr("Poloha"), lambda d: set_placement(d, pid, rebase(d, res, pid, **changes)))
+            return
+        # díl s chybou nemá polohu, kterou by šlo zachovat; kotva se jen vymění
+        p = replace(self._placement(), **changes)
+        if p.kind == "origin":
+            p.target, p.relative_angle = None, False
+        self._change(tr("Poloha"), lambda d: set_placement(d, pid, p))
+        self._fill_choices()
 
     def _set_host(self, host: str) -> None:
         if not host:
@@ -484,7 +514,8 @@ class PartCard(QWidget):
 
     def convert(self) -> None:
         pid, res = self.part_id, self.session.resolved
-        self._change(tr("Převod na volný tvar"), lambda d: part_to_outline(d, res, pid))
+        if pid in res.parts:
+            self._change(tr("Převod na volný tvar"), lambda d: part_to_outline(d, res, pid))
 
     def _explain(self, error: str | None, line: int = 0) -> None:
         self.text_error.setText(error or "")
@@ -496,13 +527,23 @@ class PartCard(QWidget):
             cursor.movePosition(cursor.MoveOperation.EndOfBlock, cursor.MoveMode.KeepAnchor)
             self.text.setTextCursor(cursor)
 
-    def apply_text(self) -> None:
+    def finish_editing(self) -> bool:
+        """Použije rozepsaný obrys; False znamená, že je v něm chyba."""
+        if self.part_id and self._part().kind == OUTLINE and self.text.toPlainText() != self._text_shown:
+            return self.apply_text()
+        return True
+
+    def revert_text(self) -> None:
+        self.text.setPlainText(self._text_shown or "")
+        self._explain(None)
+
+    def apply_text(self) -> bool:
         pid, res = self.part_id, self.session.resolved
         try:
             outline = parse_outline(self.text.toPlainText(), self._part().outline)
         except TextError as e:
             self._explain(str(e), e.line)
-            return
+            return False
         shown, self._text_shown = self._text_shown, None
         error = self.session.change(tr("Úprava obrysu"), lambda d: replace_outline(d, res, pid, outline))
         self._explain(error)
@@ -510,6 +551,7 @@ class PartCard(QWidget):
             self._text_shown = shown
         elif self._text_shown is None:
             self._fill()
+        return not error
 
 
 class ParameterPanel(QWidget):
@@ -537,6 +579,8 @@ class ParameterPanel(QWidget):
     def refresh(self) -> None:
         params = self.session.document.parameters
         if list(params) != list(self.fields):
+            for field in (*self.names.values(), *(f.edit for f in self.fields.values())):
+                field.retire()
             for w in self._rows:
                 w.hide()
                 self._grid.removeWidget(w)
@@ -585,7 +629,6 @@ class PartsPanel(QSplitter):
         self.addWidget(self.tree)
         for w in (self.card, self.parameters):
             area = QScrollArea(widgetResizable=True)
-            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             area.setWidget(w)
             self.addWidget(area)
         self.setChildrenCollapsible(False)

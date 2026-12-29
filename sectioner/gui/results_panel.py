@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from ..calc.area import moments_about
 from ..i18n import tr
 from ..model.expr import ExprError, evaluate
-from .fields import CommitField
+from .fields import CommitField, mark_invalid
 from .session import Session
 
 # skupina → (klíč veličiny, značka, popis, jednotka); popisy se překládají při zobrazení
@@ -35,7 +35,7 @@ GROUPS: list[tuple[str, list[tuple[str, str, str, str]]]] = [
         ("alpha", "α", "natočení osy 1 od osy y", "°"),
         ("i1", "i1", "poloměr setrvačnosti", "mm"), ("i2", "i2", "poloměr setrvačnosti", "mm")]),
     ("Krut a smyk", [
-        ("IT_joined", "IT", "díly spojené v celek", "mm⁴"), ("IT_separate", "ΣIT", "díly každý zvlášť", "mm⁴"),
+        ("IT_joined", "IT", "díly spojené v celek", "mm⁴"), ("IT_separate", "ΣIT", "díly nespojené", "mm⁴"),
         ("Iw", "Iω", "výsečový moment", "mm⁶"), ("y_sc", "yS", "střed smyku", "mm"),
         ("z_sc", "zS", "střed smyku", "mm"), ("Asy", "Asy", "smyková plocha", "mm²"),
         ("Asz", "Asz", "smyková plocha", "mm²")]),
@@ -49,17 +49,22 @@ GROUPS: list[tuple[str, list[tuple[str, str, str, str]]]] = [
         ("y_left", "yl", "vlevo", "mm"), ("y_right", "yp", "vpravo", "mm")]),
     ("Plastické veličiny", [
         ("Wpl_y", "Wpl,y", "plastický modul", "mm³"), ("Wpl_z", "Wpl,z", "plastický modul", "mm³"),
-        ("Sy_max", "Sy", "statický moment poloviny", "mm³"),
-        ("Sz_max", "Sz", "statický moment poloviny", "mm³")]),
+        ("Sy_max", "Sy", "největší statický moment", "mm³"),
+        ("Sz_max", "Sz", "největší statický moment", "mm³")]),
 ]
 CUSTOM = "K vlastní ose"
 CUSTOM_ROWS = [("Iy", "Iy'", "moment setrvačnosti", "mm⁴"), ("Iz", "Iz'", "moment setrvačnosti", "mm⁴"),
                ("Iyz", "Iyz'", "deviační moment", "mm⁴")]
+TIPS = {
+    "IT_joined": "Díly, které se dotýkají, působí jako jeden celek.",
+    "IT_separate": "Součet za díly, které se jen dotýkají. Překryté díly se počítají jako jeden.",
+    "Sy_max": "Statický moment plochy nad osou y v těžišti.",
+    "Sz_max": "Statický moment plochy vedle osy z v těžišti."}
 _TORSION = {row[0] for row in GROUPS[3][1]}
 
 
 def source_texts() -> list[str]:
-    return [CUSTOM, *(g for g, _ in GROUPS), *(row[2] for _, rows in GROUPS for row in rows)]
+    return [CUSTOM, *TIPS.values(), *(g for g, _ in GROUPS), *(row[2] for _, rows in GROUPS for row in rows)]
 
 
 def number(value: float, digits: int = 6) -> str:
@@ -103,7 +108,7 @@ class ResultsPanel(QWidget):
         box.addWidget(self.table, 1)
 
         axis = QHBoxLayout()
-        self.axis = {"y": 0.0, "z": 0.0, "angle": 0.0}
+        self.axis = {"y": "0", "z": "0", "angle": "0"}          # výrazy, počítají se při každé změně
         self.axis_fields: dict[str, CommitField] = {}
         axis.addWidget(QLabel(tr("Vlastní osa")))
         for key, label in (("y", "y"), ("z", "z"), ("angle", "∠ °")):
@@ -140,6 +145,7 @@ class ResultsPanel(QWidget):
 
     def _set(self, key: str, text: str, tip: str = "") -> None:
         row = self.rows[key]
+        tip = tip or (tr(TIPS[key]) if key in TIPS else "")
         if row.text(2) != text:
             row.setText(2, text)
         if row.toolTip(2) != tip:
@@ -179,15 +185,26 @@ class ResultsPanel(QWidget):
 
     def _set_axis(self, key: str, text: str) -> str | None:
         try:
-            self.axis[key] = evaluate(text, self.session.resolved.values)
+            evaluate(text or "0", self.session.resolved.values)
         except ExprError as e:
             return str(e)
+        self.axis[key] = text or "0"
         self._show_axis()
         return None
 
     def _show_axis(self) -> None:
         p = self.session.properties
-        values = moments_about(p, self.axis["y"], self.axis["z"], self.axis["angle"]) if p else None
+        place: dict[str, float] = {}
+        for key, text in self.axis.items():
+            field = self.axis_fields.get(key)
+            try:
+                place[key] = evaluate(text, self.session.resolved.values)
+                if field and field.property("invalid") and not field.is_rejected:
+                    mark_invalid(field, None)
+            except ExprError as e:
+                if field:
+                    mark_invalid(field, str(e))
+        values = moments_about(p, *place.values()) if p and len(place) == 3 else None
         for i, (key, *_) in enumerate(CUSTOM_ROWS):
             self._set(f"own_{key}", number(values[i]) if values else "–")
 
