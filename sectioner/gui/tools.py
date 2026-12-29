@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 from ..geometry.curves import Pt
 from ..i18n import tr
 from ..model.document import Document, GeomRef, Placement
-from ..model.edit import all_dependents, delete_part, dependents, move_by
+from ..model.edit import all_dependents, delete_operation, delete_part, dependents, move_by
 from ..model.expr import check_syntax, format_number, is_plain_number
 from ..model.resolve import ResolvedPart, resolve
 from ..model.snapping import Grab, Snap, drag, is_locked
@@ -388,8 +388,8 @@ class SelectTool(Tool):
 
     def delete_selected(self) -> None:
         """Smaže vybrané díly, s operací i její díly."""
-        chosen = self.session.selected_parts
-        if not chosen:
+        chosen, operations = self.session.selected_parts, self.session.selected_operations
+        if not chosen and not operations:
             return
         doc = self.session.history.document
         freed = dict.fromkeys(doc.label(i) for c in chosen for i in dependents(doc, c) if i not in chosen)
@@ -398,6 +398,9 @@ class SelectTool(Tool):
             res = resolve(d)                     # mazáním se polohy ostatních dílů nemění
             for pid in chosen:
                 delete_part(d, res, pid)
+            for oid in operations:               # zbyly jen ty s neplatnými odkazy
+                if oid in d.operations:
+                    delete_operation(d, oid)
         if not self.session.change(tr("Smazání"), fn) and freed:
             self.canvas.message.emit(tr("Už nejsou ukotvené, zůstaly na místě: {names}.", names=", ".join(freed)))
 

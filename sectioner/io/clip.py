@@ -54,23 +54,23 @@ def _merge_parameters(doc: Document, new: Document) -> None:
     names: dict[str, str] = {}
 
     def swap(text: str) -> str:
-        for old, taken in names.items():
-            if old != taken:
-                text = rename(text, old, taken)
+        for old in names_in(text):
+            if names.get(old, old) != old:
+                text = rename(text, old, names[old])
         return text
 
-    def merge(name: str, above: tuple[str, ...] = ()) -> None:
-        if name in names or name in above:
-            return
-        for used in sorted(names_in(new.parameters[name]) & set(new.parameters)):
-            merge(used, (*above, name))          # stejný výraz se smí sloučit, jen když se sloučily i jeho vstupy
+    def merge(name: str) -> None:
         text, taken, i = swap(new.parameters[name]), name, 2
         while doc.parameters.get(taken, text) != text or taken != name and taken in new.parameters:
             taken, i = f"{name}_{i}", i + 1
         names[name] = taken
         doc.parameters.setdefault(taken, text)
-    for name in new.parameters:
-        merge(name)
+    waiting = {name: names_in(text) & set(new.parameters) for name, text in new.parameters.items()}
+    while waiting:                               # stejný výraz jde sloučit, jen když se sloučily i jeho vstupy
+        ready = [name for name, needs in waiting.items() if needs.isdisjoint(waiting)] or list(waiting)
+        for name in ready:
+            del waiting[name]
+            merge(name)
     for part in new.parts.values():
         map_part_expressions(part, swap)
 

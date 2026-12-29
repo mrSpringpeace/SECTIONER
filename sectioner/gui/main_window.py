@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
                             checked=self.session.joined_export)
         self.act_quit = a(tr("Konec"), self.close)
         self.act_undo = a(tr("Zpět"), self.undo, std.Undo, "undo")
-        self.act_redo = a(tr("Znovu"), self.session.redo, "Ctrl+Y", "redo")
+        self.act_redo = a(tr("Znovu"), self.session.redo, "Ctrl+Y", "redo", in_field=True)
         self.act_copy = a(tr("Kopírovat díly"), self.copy, std.Copy, in_field=True)
         self.act_cut = a(tr("Vyjmout díly"), self.cut, std.Cut, in_field=True)
         self.act_paste = a(tr("Vložit díly"), self.paste, std.Paste, in_field=True)
@@ -323,11 +323,18 @@ class MainWindow(QMainWindow):
     def finish_editing(self) -> bool:
         """Potvrdí rozepsané hodnoty; False, když některou model nepřijal."""
         self.parts.tree.finish_editing()
-        for field in self.findChildren(CommitField):
-            if not field.is_retired:             # předchozí potvrzení mohlo pole nahradit novými
-                field.submit()
         good = self.parts.card.finish_editing()
-        return good and not any(f.is_rejected for f in self.findChildren(CommitField) if not f.is_retired)
+        for field in self.parts.findChildren(CommitField):
+            field.submit()                       # pole nahrazené mezitím novým už nic nezapíše
+        return good and not any(f.is_rejected for f in self.parts.findChildren(CommitField) if not f.is_retired)
+
+    def _ready(self) -> bool:
+        """Před vším, co z průřezu něco odnáší: rozepsané hodnoty musí být v modelu."""
+        self.canvas.set_tool()
+        good = self.finish_editing()
+        if not good:
+            self.show_message(tr("Nejdřív opravte označené pole, nebo ho klávesou Esc vraťte."))
+        return good
 
     def undo(self) -> None:
         if self.canvas.tool.can_undo:
@@ -389,8 +396,10 @@ class MainWindow(QMainWindow):
         owner = {i: o.id for o in doc.operations.values() for i in (o.target, *o.tools)}
         out: list[str] = []
         for item in self.session.selection:
-            while item in owner:
+            seen = {item}
+            while item in owner and owner[item] not in seen:
                 item = owner[item]
+                seen.add(item)
             if item not in out:
                 out.append(item)
         return out
@@ -435,6 +444,8 @@ class MainWindow(QMainWindow):
         self._insert(Part("", name, item.kind, item.dims_mm()))
 
     def save_to_catalog(self) -> None:
+        if not self._ready():
+            return
         part = self.session.document.parts[self.session.selection[0]]
         built = self.session.resolved.parts.get(part.id)
         if built is None:
@@ -463,7 +474,8 @@ class MainWindow(QMainWindow):
 
     def _copied(self) -> str:
         """Vybrané díly jako text; díl s chybou nejde zkopírovat celý, proto se odmítne."""
-        self.canvas.set_tool()
+        if not self._ready():
+            return ""
         s = self.session
         bad = [s.document.label(i) for i in s.selected_parts if i not in s.resolved.parts]
         if bad:
@@ -520,8 +532,7 @@ class MainWindow(QMainWindow):
     def may_discard(self) -> bool:
         """Zeptá se na neuložené změny; False znamená nic nedělat."""
         self.canvas.set_tool()
-        self.finish_editing()
-        if not self.session.history.is_dirty:
+        if self.finish_editing() and not self.session.history.is_dirty:
             return True
         box = QMessageBox(QMessageBox.Icon.Question, "SECTIONER", tr("Uložit změny v průřezu?"), parent=self)
         save = box.addButton(tr("Uložit"), QMessageBox.ButtonRole.AcceptRole)
@@ -592,8 +603,7 @@ class MainWindow(QMainWindow):
         return path
 
     def _save_to(self, path: Path) -> bool:
-        if not self.finish_editing():
-            self.show_message(tr("Neuloženo: opravte označené pole, nebo ho klávesou Esc vraťte."))
+        if not self._ready():
             return False
         try:
             complete = self.session.save(path)
@@ -606,7 +616,8 @@ class MainWindow(QMainWindow):
         return True
 
     def export_beamer(self) -> None:
-        self.canvas.set_tool()
+        if not self._ready():
+            return
         if self.session.properties is None:
             self._complain(tr("Průřez nejde uložit pro BEAMER."), tr("Je prázdný nebo má chybu v zadání."))
             return

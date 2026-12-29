@@ -189,6 +189,7 @@ class ResultsPanel(QWidget):
         except ExprError as e:
             return str(e)
         self.axis[key] = text or "0"
+        self.axis_fields[key].show_text(self.axis[key])
         self._show_axis()
         return None
 

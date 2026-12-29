@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QAbstractItemView,
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from ..io.text import TextError, format_outline, parse_outline
-from ..model.document import OUTLINE, CustomPoint, Document, GeomRef, Outline
+from ..model.document import OUTLINE, CustomPoint, Document, GeomRef, Outline, Placement
 from ..model.edit import (
     all_dependents,
     delete_parameter,
@@ -97,9 +97,17 @@ class PartsTree(QTreeWidget):
             for oid, name, kind, *_, error in state[1]:
                 self._add(oid, name, tr(OPERATIONS[kind]), error)
             owned = {i: o for o in doc.operations.values() for i in (o.target, *o.tools)}
+
+            def loops(item: str) -> bool:
+                """Poškozený soubor: operace je přes jiné operace součástí sebe samé."""
+                seen: set[str] = set()
+                while item in owned and item not in seen:
+                    seen.add(item)
+                    item = owned[item].id
+                return item in seen
             for item, node in self.items.items():
                 owner = owned.get(item)
-                if owner and owner.id in self.items:
+                if owner and owner.id in self.items and not loops(item):
                     if item != owner.target:
                         node.setText(1, tr("nástroj") + " · " + node.text(1))
                     self.items[owner.id].addChild(node)
@@ -153,9 +161,24 @@ class PartsTree(QTreeWidget):
             self.refresh()
 
 
+def _swapped(p: Placement, **changes) -> Placement:
+    """Kotva dílu s chybou: nemá polohu, kterou by šlo zachovat, tak se jen vymění."""
+    p = replace(p, **changes)
+    if p.kind == "origin":
+        p.target, p.relative_angle = None, False
+    return p
+
+
 class OutlineText(QPlainTextEdit):
     confirmed = Signal()
     reverted = Signal()
+    left = Signal()
+
+    def focusOutEvent(self, e: QFocusEvent) -> None:
+        super().focusOutEvent(e)
+        if e.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason,
+                              Qt.FocusReason.MenuBarFocusReason):
+            self.left.emit()
 
     def keyPressEvent(self, e: QKeyEvent) -> None:
         ctrl = e.modifiers() & Qt.KeyboardModifier.ControlModifier
@@ -201,6 +224,8 @@ class PartCard(QWidget):
         if self._body is not None:
             for field in self._body.findChildren(CommitField):
                 field.retire()
+            for text in self._body.findChildren(OutlineText):
+                text.blockSignals(True)
             self._body.hide()
             self._layout.removeWidget(self._body)
             self._body.deleteLater()
@@ -346,6 +371,7 @@ class PartCard(QWidget):
         apply.clicked.connect(self.apply_text)
         self.text.confirmed.connect(self.apply_text)
         self.text.reverted.connect(self.revert_text)
+        self.text.left.connect(self.finish_editing)
         self._grid.addWidget(apply, self._row + 2, 0, 1, 3)
         self._row += 3
         self._text_shown: str | None = None
@@ -441,10 +467,7 @@ class PartCard(QWidget):
         if pid in res.parts:
             self._change(tr("Poloha"), lambda d: set_placement(d, pid, rebase(d, res, pid, **changes)))
             return
-        # díl s chybou nemá polohu, kterou by šlo zachovat; kotva se jen vymění
-        p = replace(self._placement(), **changes)
-        if p.kind == "origin":
-            p.target, p.relative_angle = None, False
+        p = _swapped(self._placement(), **changes)
         self._change(tr("Poloha"), lambda d: set_placement(d, pid, p))
         self._fill_choices()
 
@@ -498,13 +521,18 @@ class PartCard(QWidget):
         """Smaže bod; co ho používalo, zůstane na místě."""
         pid, res = self.part_id, self.session.resolved
 
+        def moved(d: Document, part: str, **changes) -> Placement:
+            if part in res.parts:
+                return rebase(d, res, part, **changes)
+            return _swapped(d.parts[part].placement, **changes)
+
         def fn(d: Document) -> None:
             for q in d.parts.values():
                 p = q.placement
                 if q.id == pid and p.ref == name:
-                    q.placement = rebase(d, res, pid, ref="centroid")
+                    q.placement = moved(d, pid, ref="centroid")
                 elif p.kind == "point" and p.target == GeomRef(pid, name):
-                    q.placement = rebase(d, res, q.id, kind="origin")
+                    q.placement = moved(d, q.id, kind="origin")
             gone = next(c for c in d.parts[pid].points if c.name == name)
             for c in d.parts[pid].points:
                 if c.base == name:

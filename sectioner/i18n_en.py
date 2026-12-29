@@ -71,8 +71,8 @@ EN: dict[str, str] = {
     "Neznámý parametr „{name}“.": "Unknown parameter “{name}”.",
     "Neznámý tvar „{kind}“.": "Unknown shape “{kind}”.",
     "Nečekané „{char}“.": "Unexpected “{char}”.",
-    "Neuloženo: opravte označené pole, nebo ho klávesou Esc vraťte.":
-        "Not saved: correct the marked field, or press Esc in it to revert.",
+    "Nejdřív opravte označené pole, nebo ho klávesou Esc vraťte.":
+        "Correct the marked field first, or press Esc in it to revert.",
     "Nový": "New",
     "Nový parametr": "New parameter",
     "Nápověda": "Help",

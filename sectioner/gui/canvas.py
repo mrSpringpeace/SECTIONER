@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 
 import shapely
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
@@ -122,10 +123,10 @@ class Canvas(QWidget):
         found = min(inside or near, default=None)
         return found[1] if found else None
 
-    def snap_point(self, p: Pt, modifiers, skip: str | None = None) -> tuple[Pt, bool]:
+    def snap_point(self, p: Pt, modifiers, skip: Collection[str] = ()) -> tuple[Pt, bool]:
         """Bod přichycený na díly nebo mřížku a zda jde o bod dílu."""
         o = self.snap_options(modifiers)
-        parts = [q for q in self.session.resolved.parts.values() if q.id != skip] if o.targets else []
+        parts = [q for q in self.session.resolved.parts.values() if q.id not in skip] if o.targets else []
         spots = [(math.dist(p, q), q) for part in parts for q in part.points.values()]
         best = min([*spots, (math.dist(p, (0.0, 0.0)), (0.0, 0.0))] if o.targets else [(math.inf, p)])
         if best[0] <= o.reach:

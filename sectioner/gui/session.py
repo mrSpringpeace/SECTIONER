@@ -76,18 +76,23 @@ class Session(QObject):
     @property
     def selected_parts(self) -> list[str]:
         """Vybrané díly; za operaci její díly."""
-        out: list[str] = []
+        return [i for i in self._with_operands() if i in self.document.parts]
 
-        def add(item: str) -> None:
-            op = self.document.operations.get(item)
-            if op:
-                for i in (op.target, *op.tools):
-                    add(i)
-            elif item not in out:
-                out.append(item)
-        for item in self.selection:
-            add(item)
-        return out
+    @property
+    def selected_operations(self) -> list[str]:
+        return [i for i in self._with_operands() if i in self.document.operations]
+
+    def _with_operands(self) -> list[str]:
+        """Výběr a všechno pod vybranými operacemi, v pořadí; i u poškozených odkazů skončí."""
+        seen: dict[str, None] = {}
+        queue = list(self.selection)
+        while queue:
+            item = queue.pop(0)
+            if item not in seen:
+                seen[item] = None
+                op = self.document.operations.get(item)
+                queue[:0] = (op.target, *op.tools) if op else ()
+        return list(seen)
 
     # ── změny ───────────────────────────────────────────────────────────────
 

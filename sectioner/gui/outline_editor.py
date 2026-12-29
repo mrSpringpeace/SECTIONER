@@ -10,7 +10,7 @@ from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QPainterPath
 from ..geometry.curves import Pt
 from ..i18n import tr
 from ..model.document import OUTLINE, Part, Placement
-from ..model.edit import replace_outline
+from ..model.edit import all_dependents, replace_outline
 from ..model.expr import ExprError, evaluate
 from ..model.nodes import bend_edge, make_loop, move_node, remove_node, split_edge
 from ..model.outline import arc_through
@@ -144,7 +144,8 @@ class DrawTool(Tool):
             self.points.pop()
 
     def model_changed(self) -> None:
-        if self.host and self.host not in self.session.resolved.parts:
+        host = self.session.document.parts.get(self.host) if self.host else None
+        if self.host and (host is None or host.outline is None or self.host not in self.session.resolved.parts):
             self.canvas.set_tool()
 
     def leave(self) -> None:
@@ -279,7 +280,8 @@ class NodeTool(Tool):
             return
         if not self._drag:
             self._drag, self._base = True, self.session.resolved
-        p, _ = self.canvas.snap_point(self.canvas.to_world(e.position()), e.modifiers(), skip=self.part_id)
+            self._carried = all_dependents(self.session.document, self.part_id)
+        p, _ = self.canvas.snap_point(self.canvas.to_world(e.position()), e.modifiers(), self._carried)
         base, node, pid = self._base, self.chosen, self.part_id
         local = base.parts[pid].transform.inverse().apply(p)
         self._refusal = self.session.preview(lambda d: move_node(d, base, pid, node, local))
