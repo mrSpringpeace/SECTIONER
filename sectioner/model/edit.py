@@ -4,9 +4,20 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
-from ..geometry.curves import Edge, Frame, Pt
+from ..geometry.curves import Arc, Contour, Edge, Frame, Line, Pt
 from ..i18n import tr
-from .document import Document, GeomRef, ModelError, Outline, Placement, map_expressions, map_part_expressions
+from .document import (
+    OUTLINE,
+    ArcSpec,
+    Document,
+    GeomRef,
+    ModelError,
+    Node,
+    Outline,
+    Placement,
+    map_expressions,
+    map_part_expressions,
+)
 from .expr import ExprError, evaluate, format_number, is_plain_number, is_valid_name, names_in, rename
 from .resolve import Resolved, anchor_frame, part_order, resolve
 
@@ -167,6 +178,36 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
             doc.parts[pid].placement = rebase(doc, mixed, pid, target=GeomRef(part_id, heir))
         else:
             doc.parts[pid].placement = rebase(doc, mixed, pid, kind="origin")
+
+
+def _as_nodes(contour: Contour, first: int) -> list[Node]:
+    """Uzly obrysu; úseky zkrácené na nulu se vynechají a oblouky nad půl kruhu rozdělí."""
+    pieces: list[Line | Arc] = []
+    for s in contour.segments:
+        if s.length < 1e-9:
+            continue
+        n = max(1, math.ceil(abs(s.sweep) / math.pi - 1e-9)) if isinstance(s, Arc) else 1
+        pieces += [Arc(s.center, s.radius, s.start + s.sweep * i / n, s.sweep / n) for i in range(n)] \
+            if n > 1 else [s]
+    out = []
+    for i, s in enumerate(pieces):
+        before = pieces[i - 1]
+        arc = None
+        if isinstance(before, Arc):
+            arc = ArcSpec(via=(format_number(before.mid[0]), format_number(before.mid[1])))
+        out.append(Node(f"n{first + i}", f"e{first + i}", format_number(s.p[0]), format_number(s.p[1]), arc))
+    return out
+
+
+def part_to_outline(doc: Document, resolved: Resolved, part_id: str) -> None:
+    """Převede tvar daný rozměry na volný obrys, který jde upravovat po bodech. Nic se nepohne."""
+    built = resolved.parts[part_id]
+    loops: list[list[Node]] = []
+    for contour in built.shape.region.contours:
+        loops.append(_as_nodes(contour, 1 + sum(map(len, loops))))
+    doc.parts[part_id].kind = OUTLINE
+    doc.parts[part_id].dims = {}
+    replace_outline(doc, resolved, part_id, Outline(loops))
 
 
 def _forget(doc: Document, item: str) -> None:
