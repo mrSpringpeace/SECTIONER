@@ -1,0 +1,171 @@
+"""Ze zadání odvodí skutečné tvary a polohy dílů."""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
+
+from ..calc.area import Moments
+from ..geometry.curves import Edge, Frame, Pt, Region, Transform
+from ..i18n import tr
+from .document import Document, ModelError, Part, Placement
+from .expr import ExprError, evaluate, names_in
+from .shapes import BuiltShape, ShapeError, build_shape
+
+
+@dataclass
+class ResolvedPart:
+    id: str
+    shape: BuiltShape
+    transform: Transform
+    local_points: dict[str, Pt]
+
+    @cached_property
+    def region(self) -> Region:
+        return self.shape.region.transformed(self.transform)
+
+    @cached_property
+    def moments(self) -> Moments:
+        return self.shape.moments.transformed(self.transform)
+
+    @cached_property
+    def edges(self) -> dict[str, Edge]:
+        return {name: e.transformed(self.transform) for name, e in self.shape.edges.items()}
+
+    @cached_property
+    def points(self) -> dict[str, Pt]:
+        return {name: self.transform.apply(p) for name, p in self.local_points.items()}
+
+
+@dataclass
+class Resolved:
+    values: dict[str, float] = field(default_factory=dict)
+    parts: dict[str, ResolvedPart] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)
+
+
+@lru_cache(maxsize=4096)
+def _cached_shape(kind: str, dims: tuple[tuple[str, float], ...]) -> BuiltShape:
+    return build_shape(kind, dict(dims))
+
+
+def _order(items: Iterable[str], needs: Callable[[str], Iterable[str]]) -> tuple[list[str], list[list[str]]]:
+    """Pořadí, ve kterém je každá položka až po svých předcích, a nalezené kruhy."""
+    order: list[str] = []
+    loops: list[list[str]] = []
+    state: dict[str, int] = {}
+
+    for root in items:
+        stack = [(root, iter(needs(root)))] if state.get(root) is None else []
+        if stack:
+            state[root] = 1
+        while stack:
+            item, children = stack[-1]
+            child = next(children, None)
+            if child is None:
+                state[item] = 2
+                order.append(item)
+                stack.pop()
+            elif state.get(child) == 1:
+                path = [i for i, _ in stack]
+                loops.append(path[path.index(child):])
+            elif state.get(child) is None:
+                state[child] = 1
+                stack.append((child, iter(needs(child))))
+    return order, loops
+
+
+def _resolve_parameters(doc: Document, out: Resolved) -> None:
+    params = doc.parameters
+    order, loops = _order(params, lambda n: sorted(names_in(params[n]) & set(params)))
+    for loop in loops:
+        for name in loop:
+            out.errors[f"param:{name}"] = tr("Parametry se počítají do kruhu: {names}.", names=", ".join(loop))
+    for name in order:
+        if f"param:{name}" in out.errors:
+            continue
+        try:
+            out.values[name] = evaluate(params[name], out.values)
+        except ExprError as e:
+            out.errors[f"param:{name}"] = tr("Parametr „{name}“: {why}", name=name, why=e)
+
+
+def _number(text: str, values: dict[str, float], what: str) -> float:
+    try:
+        return evaluate(text, values)
+    except ExprError as e:
+        raise ModelError(f"{what}: {e}") from None
+
+
+def build_local(part: Part, values: dict[str, float]) -> tuple[BuiltShape, dict[str, Pt]]:
+    """Tvar dílu a jeho body v místních osách."""
+    dims = tuple((k, _number(t, values, k)) for k, t in sorted(part.dims.items()) if t.strip())
+    shape = _cached_shape(part.kind, dims)
+    points = dict(shape.points)
+    for c in part.points:
+        if c.base not in points:
+            raise ModelError(tr("Bod „{name}“ na dílu není.", name=c.base))
+        y, z = points[c.base]
+        points[c.name] = (y + _number(c.dy, values, c.name), z + _number(c.dz, values, c.name))
+    return shape, points
+
+
+def anchor_frame(doc: Document, out: Resolved, p: Placement, d1: float) -> Frame:
+    """Bod a osy, od kterých se měří ``d2`` (u hrany), nebo počátek posunutý o ``d1``."""
+    if p.kind == "origin" or p.target is None:
+        return Frame((d1, 0.0), (1.0, 0.0), (0.0, 1.0))
+    target = out.parts.get(p.target.part)
+    if target is None:
+        if p.target.part in doc.parts:
+            raise ModelError(tr("Díl „{name}“, na kterém kotví, má chybu.", name=doc.label(p.target.part)))
+        raise ModelError(tr("Díl, na kterém kotví, neexistuje."))
+    known = target.points if p.kind == "point" else target.edges
+    if p.target.name not in known:
+        raise ModelError(tr("Na dílu „{part}“ není „{name}“.", part=doc.label(target.id), name=p.target.name))
+    if p.kind == "point":
+        y, z = target.points[p.target.name]
+        return Frame((y + d1, z), (1.0, 0.0), (0.0, 1.0))
+    return target.edges[p.target.name].frame(p.datum, d1)
+
+
+def _place(doc: Document, out: Resolved, part: Part, points: dict[str, Pt]) -> Transform:
+    p = part.placement
+    if p.ref not in points:
+        raise ModelError(tr("Bod „{name}“ na dílu není.", name=p.ref))
+    frame = anchor_frame(doc, out, p, _number(p.d1, out.values, tr("poloha")))
+    goal = frame.point(_number(p.d2, out.values, tr("poloha")))
+    angle = math.radians(_number(p.angle, out.values, tr("úhel")))
+    if p.kind == "edge" and p.relative_angle:
+        angle += frame.angle
+    turned = Transform(angle, mirror=p.mirror).direction(points[p.ref])
+    return Transform(angle, goal[0] - turned[0], goal[1] - turned[1], p.mirror)
+
+
+def part_order(doc: Document) -> tuple[list[str], list[list[str]]]:
+    def needs(pid: str) -> list[str]:
+        p = doc.parts[pid].placement
+        return [p.target.part] if p.kind != "origin" and p.target and p.target.part in doc.parts else []
+    return _order(doc.parts, needs)
+
+
+def resolve(doc: Document) -> Resolved:
+    out = Resolved()
+    _resolve_parameters(doc, out)
+    order, loops = part_order(doc)
+    for loop in loops:
+        names = ", ".join(doc.label(i) for i in loop)
+        for pid in loop:
+            out.errors[pid] = tr("Díly jsou ukotvené do kruhu: {names}.", names=names)
+    built: dict[str, ResolvedPart] = {}
+    for pid in order:
+        if pid in out.errors:
+            continue
+        part = doc.parts[pid]
+        try:
+            shape, points = build_local(part, out.values)
+            built[pid] = out.parts[pid] = ResolvedPart(pid, shape, _place(doc, out, part, points), points)
+        except (ModelError, ShapeError) as e:
+            out.errors[pid] = str(e)
+    out.parts = {pid: built[pid] for pid in doc.parts if pid in built}
+    return out
