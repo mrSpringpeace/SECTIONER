@@ -1,7 +1,8 @@
 """Čeština a angličtina. Zdrojové texty jsou české, ``tr`` je podle volby přeloží."""
 from __future__ import annotations
 
-EN: dict[str, str] = {}
+from .i18n_en import EN
+
 _language = "cs"
 
 

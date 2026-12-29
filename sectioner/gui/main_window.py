@@ -1,0 +1,627 @@
+"""Hlavní okno: nabídky, lišty, práce se soubory a propojení panelů."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, QSize, Qt
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QSplitter,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import __version__
+from ..i18n import set_language, tr
+from ..io.beamer import save_beamer
+from ..io.catalog import CatalogItem, load_catalog, save_user_item
+from ..io.clip import copy_parts, paste_parts
+from ..model.document import OUTLINE, Document, Operation, Part, Placement
+from ..model.edit import delete_operation
+from ..model.shapes import SHAPES
+from . import theme
+from .canvas import Canvas
+from .catalog_dialog import CatalogDialog
+from .icons import action_icon, shape_icon
+from .parts_panel import OPERATIONS, PartsPanel
+from .results_panel import ResultsPanel
+from .session import Session
+from .settings import Settings, catalog_dir
+from .tools import InsertTool, PickTool
+
+MIME = "application/x-sectioner-parts"
+THEMES = {"grey": "Šedý", "light": "Světlý", "dark": "Tmavý", "system": "Podle Windows"}
+
+
+def source_texts() -> list[str]:
+    return list(THEMES.values())
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, session: Session | None = None):
+        super().__init__()
+        self.settings = Settings()
+        self.session = session or Session(parent=self)
+        set_language(self.settings.text("language", "cs"))
+        self.session.joined_export = self.settings.flag("joined_export")
+        self.setAcceptDrops(True)
+        self.resize(1360, 860)
+        self._apply_theme()
+        self._build()
+        self.session.changed.connect(self._on_changed)
+        self.session.selection_changed.connect(self._on_selection)
+        self.session.refused.connect(self.show_message)
+        geometry = self.settings.raw("geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+
+    # ── sestavení okna ──────────────────────────────────────────────────────
+
+    @property
+    def colors(self) -> dict:
+        return theme.tokens(self.settings.text("theme", "grey"))
+
+    def _apply_theme(self) -> None:
+        theme.apply_theme(QApplication.instance(), self.settings.text("theme", "grey"))
+
+    def _build(self) -> None:
+        """Vytvoří obsah okna; po změně motivu nebo jazyka se zavolá znovu."""
+        old = getattr(self, "canvas", None)
+        for bar in self.findChildren(QToolBar):
+            self.removeToolBar(bar)
+            bar.deleteLater()
+        for action in self.actions():
+            self.removeAction(action)
+            action.deleteLater()
+        self.menuBar().clear()
+
+        self.canvas = Canvas(self.session)
+        self.canvas.colors = self.colors
+        self.parts = PartsPanel(self.session, lambda: self.colors)
+        self.results = ResultsPanel(self.session)
+        self.errors = QLabel(objectName="errors")
+        self.errors.setWordWrap(True)
+        middle = QWidget()
+        box = QVBoxLayout(middle)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.errors)
+        box.addWidget(self.canvas, 1)
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        for w in (self.parts, middle, self.results):
+            self.split.addWidget(w)
+        self.split.setStretchFactor(1, 1)
+        self.split.setCollapsible(1, False)
+        self.split.setSizes([310, 720, 330])
+        state = self.settings.raw("split")
+        if state:
+            self.split.restoreState(state)
+
+        self._make_actions()
+        status = self.statusBar()
+        for label in status.findChildren(QLabel):
+            status.removeWidget(label)
+            label.deleteLater()
+        self.hint = QLabel()
+        self.position = QLabel()
+        status.addWidget(self.hint, 1)
+        status.addPermanentWidget(self.position)
+
+        self.canvas.cursor_moved.connect(self._show_position)
+        self.canvas.tool_changed.connect(self._on_tool)
+        self.canvas.message.connect(self.show_message)
+        self.canvas.placed.connect(self._focus_dims)
+        self.parts.card.pick_requested.connect(
+            lambda part, own, done: self.canvas.set_tool(PickTool(self.canvas, part, own, done)))
+        for name in ("snap_enabled", "grid_enabled", "show_marks"):
+            setattr(self.canvas, name, self.settings.flag(name))
+        try:
+            self.canvas.fixed_grid = float(self.settings.text("grid", "0"))
+        except ValueError:
+            self.canvas.fixed_grid = 0.0
+        replaced = self.takeCentralWidget()
+        if replaced:
+            replaced.hide()
+            replaced.deleteLater()
+        self.setCentralWidget(self.split)
+        if old is not None:
+            self.canvas.scale, self.canvas.offset = old.scale, old.offset
+        self._on_changed()
+        self._on_selection()
+        self._on_tool()
+
+    def _action(self, text: str, run, keys: str | QKeySequence.StandardKey | None = None, icon: str = "",
+                checked: bool | None = None) -> QAction:
+        action = QAction(text, self)
+        if keys is not None:
+            action.setShortcut(QKeySequence(keys))
+        if icon:
+            action.setIcon(action_icon(icon, self.colors))
+        if checked is not None:
+            action.setCheckable(True)
+            action.setChecked(checked)
+            action.toggled.connect(run)
+        else:
+            action.triggered.connect(lambda _=False: run())
+        shown = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+        action.setToolTip(f"{text.replace('&', '')}  ({shown})" if shown else text.replace("&", ""))
+        self.addAction(action)
+        return action
+
+    def _make_actions(self) -> None:
+        a, std = self._action, QKeySequence.StandardKey
+        self.act_new = a(tr("Nový"), self.new, std.New, "new")
+        self.act_open = a(tr("Otevřít…"), self.open_dialog, std.Open, "open")
+        self.act_save = a(tr("Uložit"), self.save, std.Save, "save")
+        self.act_save_as = a(tr("Uložit jako…"), self.save_as, "Ctrl+Shift+S")
+        self.act_beamer = a(tr("Uložit pro BEAMER…"), self.export_beamer)
+        self.act_joined = a(tr("Pro BEAMER dotýkající se díly spojit"), self._set_joined,
+                            checked=self.session.joined_export)
+        self.act_quit = a(tr("Konec"), self.close)
+        self.act_undo = a(tr("Zpět"), self.session.undo, std.Undo, "undo")
+        self.act_redo = a(tr("Znovu"), self.session.redo, "Ctrl+Y", "redo")
+        self.act_copy = a(tr("Kopírovat díly"), self.copy, std.Copy)
+        self.act_cut = a(tr("Vyjmout díly"), self.cut, std.Cut)
+        self.act_paste = a(tr("Vložit díly"), self.paste, std.Paste)
+        self.act_duplicate = a(tr("Zdvojit"), self.duplicate, "Ctrl+D")
+        self.act_delete = a(tr("Smazat"), lambda: self._home().delete_selected())
+        self.act_all = a(tr("Vybrat vše"), self.select_all, std.SelectAll)
+        self.act_turn = a(tr("Otočit o 90°") + "\tR", lambda: self._home().turn_selected())
+        self.act_mirror = a(tr("Zrcadlit") + "\tM", lambda: self._home().turn_selected(mirror=True))
+        self.act_fit = a(tr("Zobrazit vše") + "\tF", self.canvas.fit, icon="fit")
+        self.act_grid = a(tr("Mřížka"), lambda on: self._toggle("grid_enabled", on), "Ctrl+G", "grid",
+                          self.settings.flag("grid_enabled"))
+        self.act_snap = a(tr("Přichytávat k dílům"), lambda on: self._toggle("snap_enabled", on), "F9", "snap",
+                          self.settings.flag("snap_enabled"))
+        self.act_marks = a(tr("Těžiště a hlavní osy"), lambda on: self._toggle("show_marks", on), icon="marks",
+                           checked=self.settings.flag("show_marks"))
+        self.act_grid_step = a(tr("Krok mřížky…"), self.ask_grid)
+        self.act_draw = a(tr("Kreslit obrys"), lambda: self.canvas.draw_outline(), "Ctrl+L", "outline")
+        self.act_hole = a(tr("Kreslit díru do obrysu"), self.draw_hole)
+        self.act_nodes = a(tr("Upravit uzly obrysu"), self.edit_nodes)
+        self.act_catalog = a(tr("Katalog profilů…"), self.open_catalog, "Ctrl+K", "catalog")
+        self.act_to_catalog = a(tr("Uložit profil do katalogu…"), self.save_to_catalog)
+        self.ops = {kind: a(tr(label), lambda kind=kind: self.combine(kind), icon=kind)
+                    for kind, label in OPERATIONS.items()}
+        self.act_split = a(tr("Rozpadnout operaci"), self.split_operation)
+        self.act_about = a(tr("O programu"), self.about)
+        self.shape_actions = {}
+        for key, shape in SHAPES.items():
+            action = a(tr(shape.label), lambda key=key: self.insert_shape(key))
+            action.setIcon(shape_icon(key, self.colors))
+            self.shape_actions[key] = action
+
+        bar = self.menuBar()
+        menu = bar.addMenu(tr("Soubor"))
+        menu.addActions([self.act_new, self.act_open])
+        self.recent = menu.addMenu(tr("Naposledy otevřené"))
+        self.recent.aboutToShow.connect(self._fill_recent)
+        menu.addActions([self.act_save, self.act_save_as])
+        menu.addSeparator()
+        menu.addActions([self.act_beamer, self.act_joined])
+        menu.addSeparator()
+        menu.addAction(self.act_quit)
+        menu = bar.addMenu(tr("Úpravy"))
+        menu.addActions([self.act_undo, self.act_redo])
+        menu.addSeparator()
+        menu.addActions([self.act_cut, self.act_copy, self.act_paste, self.act_duplicate, self.act_delete,
+                         self.act_all])
+        menu.addSeparator()
+        menu.addActions([self.act_turn, self.act_mirror])
+        menu = bar.addMenu(tr("Vložit"))
+        group = ""
+        for key, shape in SHAPES.items():
+            if group and shape.group != group:
+                menu.addSeparator()
+            group = shape.group
+            menu.addAction(self.shape_actions[key])
+        menu.addSeparator()
+        menu.addActions([self.act_catalog, self.act_draw])
+        menu = bar.addMenu(tr("Tvar"))
+        menu.addActions([*self.ops.values(), self.act_split])
+        menu.addSeparator()
+        menu.addActions([self.act_nodes, self.act_hole, self.act_to_catalog])
+        menu = bar.addMenu(tr("Zobrazení"))
+        menu.addActions([self.act_fit, self.act_grid, self.act_grid_step, self.act_snap, self.act_marks])
+        menu.addSeparator()
+        self._choices(menu.addMenu(tr("Motiv")), "theme", {k: tr(v) for k, v in THEMES.items()}, "grey")
+        self._choices(menu.addMenu("Jazyk / Language"), "language", {"cs": "Čeština", "en": "English"}, "cs")
+        bar.addMenu(tr("Nápověda")).addAction(self.act_about)
+
+        top = QToolBar(tr("Hlavní lišta"), objectName="top", movable=False)
+        top.setIconSize(QSize(20, 20))
+        for group_ in ([self.act_new, self.act_open, self.act_save], [self.act_undo, self.act_redo],
+                       [*self.ops.values()], [self.act_fit, self.act_grid, self.act_snap, self.act_marks]):
+            top.addActions(group_)
+            top.addSeparator()
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, top)
+        side = QToolBar(tr("Tvary"), objectName="shapes", movable=False)
+        side.setIconSize(QSize(26, 26))
+        group = ""
+        for key, shape in SHAPES.items():
+            if group and shape.group != group:
+                side.addSeparator()
+            group = shape.group
+            side.addAction(self.shape_actions[key])
+        side.addSeparator()
+        side.addActions([self.act_draw, self.act_catalog])
+        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, side)
+
+    def _choices(self, menu, key: str, options: dict[str, str], default: str) -> None:
+        group = QActionGroup(menu)
+        for value, label in options.items():
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.settings.text(key, default) == value)
+            action.triggered.connect(lambda _=False, value=value: self.set_look(key, value))
+            group.addAction(action)
+
+    def set_look(self, key: str, value: str) -> None:
+        """Změna motivu nebo jazyka; okno se přestaví se stejným průřezem."""
+        self.settings.set(key, value)
+        self.canvas.set_tool()
+        set_language(self.settings.text("language", "cs"))
+        self._apply_theme()
+        self._remember_layout()
+        self._build()
+
+    # ── stav ────────────────────────────────────────────────────────────────
+
+    def show_message(self, text: str) -> None:
+        if text:
+            self.statusBar().showMessage(text, 9000)
+        else:
+            self.statusBar().clearMessage()
+
+    def _show_position(self, p) -> None:
+        self.position.setText(f"y {p[0]:.3f}   z {p[1]:.3f} mm" if p else "")
+
+    def _on_tool(self) -> None:
+        self.hint.setText(self.canvas.tool.hint or tr(
+            "Díl přitáhnete myší k jinému · prostřední tlačítko posouvá · kolečko přibližuje · F zobrazí vše"))
+
+    def _on_changed(self) -> None:
+        s, h = self.session, self.session.history
+        name = s.path.name if s.path else tr("bez názvu")
+        self.setWindowTitle(f"{name}[*] – SECTIONER")
+        self.setWindowModified(h.is_dirty)
+        self.act_undo.setEnabled(h.can_undo)
+        self.act_redo.setEnabled(h.can_redo)
+        self.act_undo.setText(tr("Zpět: {what}", what=h.undo_label) if h.can_undo else tr("Zpět"))
+        self.act_redo.setText(tr("Znovu: {what}", what=h.redo_label) if h.can_redo else tr("Znovu"))
+        lines = [why if key.startswith("param:") else f"{s.document.label(key)}: {why}"
+                 for key, why in s.resolved.errors.items()]
+        self.errors.setText(tr("Zadání má chybu, výsledky nejsou k dispozici.") + "\n" + "\n".join(lines[:6]))
+        self.errors.setVisible(bool(lines))
+        self._on_selection()
+
+    def _on_selection(self) -> None:
+        doc, chosen = self.session.document, self.session.selection
+        roots = self._operands()
+        one = doc.parts.get(chosen[0]) if len(chosen) == 1 else None
+        for action in self.ops.values():
+            action.setEnabled(len(roots) >= 2)
+        self.act_split.setEnabled(any(i in doc.operations for i in chosen))
+        for action in (self.act_copy, self.act_cut, self.act_duplicate, self.act_delete, self.act_turn,
+                       self.act_mirror):
+            action.setEnabled(bool(chosen))
+        self.act_nodes.setEnabled(bool(one and one.kind == OUTLINE))
+        self.act_hole.setEnabled(bool(one and one.kind == OUTLINE))
+        self.act_to_catalog.setEnabled(bool(one and one.kind != OUTLINE))
+
+    def _home(self):
+        """Nástroj výběru; rozdělaná práce jiného nástroje se zruší."""
+        self.canvas.set_tool()
+        return self.canvas.tool
+
+    def _toggle(self, name: str, on: bool) -> None:
+        self.settings.set(name, on)
+        setattr(self.canvas, name, on)
+        self.canvas.update()
+
+    def _set_joined(self, on: bool) -> None:
+        self.settings.set("joined_export", on)
+        self.session.joined_export = on
+
+    def ask_grid(self) -> None:
+        value, ok = QInputDialog.getDouble(self, tr("Krok mřížky"), tr("Krok v mm, 0 = podle přiblížení:"),
+                                           self.canvas.fixed_grid, 0, 10_000, 3)
+        if ok:
+            self.settings.set("grid", f"{value:g}")
+            self.canvas.fixed_grid = value
+            self.canvas.update()
+
+    # ── vkládání a operace ──────────────────────────────────────────────────
+
+    def insert_shape(self, kind: str) -> None:
+        dims = {d.key: f"{d.default:g}" for d in SHAPES[kind].dims if d.default is not None}
+        self._insert(Part("", self.session.document.new_name(tr(SHAPES[kind].label)), kind, dims))
+
+    def _insert(self, part: Part) -> None:
+        self.canvas.set_tool()
+        doc = self.session.document
+        part.id = doc.new_id()
+        if doc.parts:
+            self.canvas.set_tool(InsertTool(self.canvas, part))
+            self.canvas.setFocus()
+            return
+        part.placement = Placement()
+        if not self.session.change(tr("Vložení dílu"), lambda d: d.parts.__setitem__(part.id, part)):
+            self.session.select([part.id])
+            self.canvas.fit()
+            self._focus_dims(part.id)
+
+    def _focus_dims(self, part_id: str) -> None:
+        fields = list(self.parts.card.dims.values())
+        if self.parts.card.part_id == part_id and fields:
+            fields[0].edit.setFocus()
+            fields[0].edit.selectAll()
+
+    def _operands(self) -> list[str]:
+        """Vybrané položky pro operaci; za díl uvnitř operace celá operace."""
+        doc = self.session.document
+        owner = {i: o.id for o in doc.operations.values() for i in (o.target, *o.tools)}
+        out: list[str] = []
+        for item in self.session.selection:
+            while item in owner:
+                item = owner[item]
+            if item not in out:
+                out.append(item)
+        return out
+
+    def combine(self, kind: str) -> None:
+        """První vybraný je cíl, ostatní jsou nástroje."""
+        items = self._operands()
+        if len(items) < 2:
+            return
+        doc = self.session.document
+        op = Operation(doc.new_id("o"), doc.new_name(tr(OPERATIONS[kind])), kind, items[0], items[1:])
+        if not self.session.change(tr(OPERATIONS[kind]), lambda d: d.operations.__setitem__(op.id, op)):
+            self.session.select([op.id])
+
+    def split_operation(self) -> None:
+        chosen = [i for i in self.session.selection if i in self.session.document.operations]
+
+        def fn(d: Document) -> None:
+            for item in chosen:
+                if item in d.operations:
+                    delete_operation(d, item)
+        self.session.change(tr("Rozpad operace"), fn)
+
+    def draw_hole(self) -> None:
+        self.canvas.draw_outline(self.session.selection[0])
+
+    def edit_nodes(self) -> None:
+        self.canvas.edit_outline(self.session.selection[0])
+        self.canvas.setFocus()
+
+    def open_catalog(self) -> None:
+        items, warnings = load_catalog(catalog_dir())
+        dialog = CatalogDialog(items, self.colors, self)
+        if warnings:
+            self.show_message(" ".join(warnings))
+        if dialog.exec() and dialog.chosen:
+            self.insert_item(dialog.chosen)
+
+    def insert_item(self, item: CatalogItem) -> None:
+        used = {p.name for p in self.session.document.parts.values()}
+        name = item.code if item.code not in used else self.session.document.new_name(item.code)
+        self._insert(Part("", name, item.kind, item.dims_mm()))
+
+    def save_to_catalog(self) -> None:
+        part = self.session.document.parts[self.session.selection[0]]
+        built = self.session.resolved.parts.get(part.id)
+        if built is None:
+            return
+        name, ok = QInputDialog.getText(self, tr("Uložit profil do katalogu"), tr("Označení:"), text=part.name)
+        if not ok or not name.strip():
+            return
+        from ..model.expr import evaluate
+        dims = {k: evaluate(v, self.session.resolved.values) for k, v in part.dims.items() if v.strip()}
+        try:
+            save_user_item(catalog_dir(), CatalogItem("", name.strip(), part.kind, dims))
+        except (OSError, ValueError) as e:
+            self._complain(tr("Profil nejde uložit."), str(e))
+            return
+        self.show_message(tr("Profil „{name}“ je v katalogu.", name=name.strip()))
+
+    # ── schránka ────────────────────────────────────────────────────────────
+
+    def _field_has_focus(self, method: str) -> bool:
+        """Zkratky pro schránku patří textovému poli, když se v něm píše."""
+        w = QApplication.focusWidget()
+        if w is None or w is self.canvas or not hasattr(w, method) or not self.isAncestorOf(w):
+            return False
+        getattr(w, method)()
+        return True
+
+    def copy(self) -> None:
+        if self._field_has_focus("copy") or not self.session.selected_parts:
+            return
+        text = copy_parts(self.session.document, self.session.resolved, self.session.selected_parts)
+        data = QMimeData()
+        data.setText(text)
+        data.setData(MIME, text.encode("utf-8"))
+        QApplication.clipboard().setMimeData(data)
+
+    def cut(self) -> None:
+        if not self._field_has_focus("cut"):
+            self.copy()
+            self._home().delete_selected()
+
+    def paste(self) -> None:
+        if self._field_has_focus("paste"):
+            return
+        data = QApplication.clipboard().mimeData()
+        text = bytes(data.data(MIME)).decode("utf-8", "replace") if data.hasFormat(MIME) else data.text()
+        self._paste_text(text, tr("Vložení dílu"))
+
+    def duplicate(self) -> None:
+        if self.session.selected_parts:
+            text = copy_parts(self.session.document, self.session.resolved, self.session.selected_parts)
+            self._paste_text(text, tr("Zdvojení"))
+
+    def _paste_text(self, text: str, label: str) -> None:
+        added: list[str] = []
+        step = self.canvas.grid_step * 2
+
+        def fn(d: Document) -> None:
+            added[:] = paste_parts(d, text)
+            for pid in added:                    # kopie se posune, aby nezakryla předlohu
+                p = d.parts[pid].placement
+                if p.kind == "origin":
+                    p.d1, p.d2 = _plus(p.d1, step), _plus(p.d2, -step)
+        if not self.session.change(label, fn):
+            self.session.select(added)
+
+    def select_all(self) -> None:
+        if not self._field_has_focus("selectAll"):
+            self.session.select([*self.session.resolved.assembly.top])
+
+    # ── soubory ─────────────────────────────────────────────────────────────
+
+    def _complain(self, title: str, why: str) -> None:
+        QMessageBox.warning(self, "SECTIONER", f"{title}\n\n{why}")
+
+    def may_discard(self) -> bool:
+        """Zeptá se na neuložené změny; False znamená nic nedělat."""
+        self.canvas.set_tool()
+        focus = QApplication.focusWidget()
+        if focus is not None and self.isAncestorOf(focus):
+            focus.clearFocus()                   # rozepsaná hodnota se potvrdí
+        if not self.session.history.is_dirty:
+            return True
+        box = QMessageBox(QMessageBox.Icon.Question, "SECTIONER", tr("Uložit změny v průřezu?"), parent=self)
+        save = box.addButton(tr("Uložit"), QMessageBox.ButtonRole.AcceptRole)
+        drop = box.addButton(tr("Zahodit"), QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(tr("Zrušit"), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is save:
+            return self.save()
+        return box.clickedButton() is drop
+
+    def new(self) -> None:
+        if self.may_discard():
+            self.session.reset()
+            self.canvas.fit()
+
+    def _folder(self) -> str:
+        return str(self.session.path.parent) if self.session.path else self.settings.text("folder")
+
+    def open_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Otevřít průřez"), self._folder(),
+                                              tr("Průřez SECTIONER") + " (*.sect)")
+        if path:
+            self.open_path(Path(path))
+
+    def open_path(self, path: Path) -> bool:
+        if not self.may_discard():
+            return False
+        try:
+            self.session.open(path)
+        except (OSError, ValueError) as e:
+            self._complain(tr("Soubor {name} nejde otevřít.", name=path.name), str(e))
+            return False
+        self._remember(path)
+        self.canvas.fit()
+        return True
+
+    def _remember(self, path: Path) -> None:
+        self.settings.add_recent(str(path))
+        self.settings.set("folder", str(path.parent))
+
+    def _fill_recent(self) -> None:
+        self.recent.clear()
+        for path in self.settings.recent():
+            self.recent.addAction(path, lambda path=path: self.open_path(Path(path)))
+        self.recent.setEnabled(True)
+
+    def save(self) -> bool:
+        return self._save_to(self.session.path) if self.session.path else self.save_as()
+
+    def save_as(self) -> bool:
+        start = self.session.path or Path(self._folder()) / f"{tr('průřez')}.sect"
+        path, _ = QFileDialog.getSaveFileName(self, tr("Uložit průřez"), str(start),
+                                              tr("Průřez SECTIONER") + " (*.sect)")
+        if not path:
+            return False
+        return self._save_to(Path(path) if path.lower().endswith(".sect") else Path(path + ".sect"))
+
+    def _save_to(self, path: Path) -> bool:
+        focus = QApplication.focusWidget()
+        if focus is not None and hasattr(focus, "submit"):
+            focus.submit()
+        try:
+            complete = self.session.save(path)
+        except OSError as e:
+            self._complain(tr("Soubor {name} nejde uložit.", name=path.name), str(e))
+            return False
+        self._remember(path)
+        self.show_message(tr("Uloženo.") if complete else tr(
+            "Uloženo. Pro BEAMER v souboru chybí obrys, protože průřez je prázdný nebo má chybu."))
+        return True
+
+    def export_beamer(self) -> None:
+        if self.session.properties is None:
+            self._complain(tr("Průřez nejde uložit pro BEAMER."), tr("Je prázdný nebo má chybu v zadání."))
+            return
+        name = self.session.path.stem if self.session.path else tr("průřez")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Uložit pro BEAMER"),
+                                              str(Path(self._folder()) / f"{name}.json"), "JSON (*.json)")
+        if not path:
+            return
+        try:
+            save_beamer(path, Path(path).stem, self.session.resolved, self.session.joined_export)
+        except OSError as e:
+            self._complain(tr("Soubor {name} nejde uložit.", name=Path(path).name), str(e))
+            return
+        self.show_message(tr("Uloženo."))
+
+    def about(self) -> None:
+        QMessageBox.about(self, "SECTIONER", f"<b>SECTIONER {__version__}</b><p>" + tr(
+            "Průřezové charakteristiky složených průřezů.") + "</p><p>" + tr(
+            "Výsledky před použitím ověřte nezávislým výpočtem.") + "</p>")
+
+    # ── události okna ───────────────────────────────────────────────────────
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key.Key_F and not e.modifiers():
+            self.canvas.fit()
+            return
+        super().keyPressEvent(e)
+
+    def dragEnterEvent(self, e) -> None:
+        urls = e.mimeData().urls()
+        if len(urls) == 1 and urls[0].toLocalFile().lower().endswith(".sect"):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        self.open_path(Path(e.mimeData().urls()[0].toLocalFile()))
+
+    def _remember_layout(self) -> None:
+        self.settings.set_raw("geometry", self.saveGeometry())
+        self.settings.set_raw("split", self.split.saveState())
+
+    def closeEvent(self, e: QCloseEvent) -> None:
+        if not self.may_discard():
+            e.ignore()
+            return
+        self._remember_layout()
+        self.session.close()
+        e.accept()
+
+
+def _plus(text: str, step: float) -> str:
+    from ..model.expr import format_number, is_plain_number
+    if is_plain_number(text):
+        return format_number(float(text.replace(",", ".")) + step)
+    return f"{text}{step:+g}"
+
+

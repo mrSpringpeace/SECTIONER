@@ -1,0 +1,312 @@
+"""Kreslení volného obrysu a jeho úpravy po uzlech."""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QPainterPath
+
+from ..geometry.curves import Pt
+from ..i18n import tr
+from ..model.document import OUTLINE, Part, Placement
+from ..model.edit import replace_outline
+from ..model.expr import ExprError, evaluate
+from ..model.nodes import bend_edge, make_loop, move_node, remove_node, split_edge
+from ..model.outline import arc_through
+from ..model.shapes import ShapeError
+from .labels import point_label
+from .tools import NumberEntry, Tool
+
+
+class DrawTool(Tool):
+    """Nový obrys kliknutími. S ``host`` kreslí díru do hotového obrysu."""
+    cursor = Qt.CursorShape.CrossCursor
+    wants_tab = True
+
+    def __init__(self, canvas, host: str | None = None, message: Callable[[str], None] | None = None):
+        super().__init__(canvas)
+        self.host = host
+        self.points: list[tuple[Pt, Pt | None]] = []
+        self._message = message or (lambda _text: None)
+        self._arc = False
+        self._via: Pt | None = None
+        self._pos: Pt = (0.0, 0.0)
+        self._snapped = False
+        self._entry: NumberEntry | None = None
+
+    @property
+    def hint(self) -> str:                        # type: ignore[override]
+        if self._arc and self._via is None:
+            return tr("Klikněte bod, kterým oblouk prochází · A zpět na úsečku")
+        if self._arc:
+            return tr("Klikněte konec oblouku")
+        return tr("Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · "
+                  "Enter uzavře · Backspace vrátí uzel · Esc zruší")
+
+    def _at(self, e: QMouseEvent) -> Pt:
+        p = self.canvas.to_world(e.position())
+        if self.points and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            last = self.points[-1][0]
+            level = abs(p[0] - last[0]) >= abs(p[1] - last[1])
+            p, self._snapped = self.canvas.snap_point(p, e.modifiers())
+            return (p[0], last[1]) if level else (last[0], p[1])
+        p, self._snapped = self.canvas.snap_point(p, e.modifiers())
+        return p
+
+    def _over_first(self, q: QPointF) -> bool:
+        return len(self.points) > 1 and (self.canvas.to_screen(self.points[0][0]) - q).manhattanLength() <= 9
+
+    def move(self, e: QMouseEvent) -> None:
+        if not self._entry:
+            self._pos = self.points[0][0] if self._over_first(e.position()) else self._at(e)
+            self.canvas.update()
+
+    def press(self, e: QMouseEvent) -> None:
+        if self._entry:
+            self._entry_done(True)
+        elif e.button() == Qt.MouseButton.RightButton:
+            self.finish()
+        elif e.button() == Qt.MouseButton.LeftButton:
+            if self._over_first(e.position()) and (not self._arc or self._via):
+                self.finish()
+            else:
+                self.add(self._at(e))
+
+    def double_click(self, e: QMouseEvent) -> None:
+        self.press(e)
+
+    def add(self, p: Pt) -> None:
+        if self._arc and self._via is None and self.points:
+            self._via = p
+        elif not self.points or math.dist(p, self.points[-1][0]) > 1e-6:
+            self.points.append((p, self._via))
+            self._arc, self._via = False, None
+        self._pos = p
+        self.canvas.tool_changed.emit()
+        self.canvas.update()
+
+    def key(self, e: QKeyEvent) -> bool:
+        k = e.key()
+        if k == Qt.Key.Key_Escape:
+            self.canvas.set_tool()
+        elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.finish()
+        elif k == Qt.Key.Key_Backspace:
+            if self._via or self._arc:
+                self._arc, self._via = False, None
+            elif self.points:
+                self.points.pop()
+        elif k == Qt.Key.Key_A and self.points:
+            self._arc, self._via = not self._arc, None
+        elif e.text() and e.text() in "0123456789-.," and self.points:
+            self._entry = NumberEntry(self.canvas, ("Δy", "Δz"), ("0", "0"), "d1", e.text(), self._entry_done,
+                                      self._typed)
+            self._entry.place(self.canvas.to_screen(self._pos))
+        else:
+            return False
+        self.canvas.tool_changed.emit()
+        self.canvas.update()
+        return True
+
+    def _typed(self, d1: str, d2: str) -> None:
+        values, last = self.session.resolved.values, self.points[-1][0]
+        try:
+            self._pos = (last[0] + evaluate(d1, values), last[1] + evaluate(d2, values))
+            error = None
+        except ExprError as e:
+            error = str(e)
+        self._bad = error is not None
+        if self._entry:
+            self._entry.show_error(error)
+        self.canvas.update()
+
+    def _entry_done(self, keep: bool) -> None:
+        if keep and self._bad:
+            return
+        self.leave()
+        self.canvas.setFocus()
+        if keep:
+            self.add(self._pos)
+
+    def leave(self) -> None:
+        if self._entry:
+            self._entry.hide()
+            self._entry.deleteLater()
+            self._entry = None
+
+    def finish(self) -> None:
+        points = list(self.points)
+        if self._via and points:                 # rozdělaný oblouk uzavře obrys
+            points[0] = (points[0][0], self._via)
+        if len(points) < (2 if any(via for _, via in points) else 3):
+            self._message(tr("Obrys potřebuje aspoň tři uzly."))
+            return
+        session = self.session
+        if self.host:
+            built, host = session.resolved.parts[self.host], self.host
+            back = built.transform.inverse()
+            local = [(back.apply(p), via and back.apply(via)) for p, via in points]
+            outline = make_loop(local, session.document.parts[host].outline)
+            error = session.change(tr("Díra"), lambda d: replace_outline(d, session.resolved, host, outline))
+            new = host
+        else:
+            new = session.document.new_id()
+            part = Part(new, session.document.new_name(tr("Volný tvar")), OUTLINE,
+                        placement=Placement(ref="origin"), outline=make_loop(points))
+            error = session.change(tr("Vložení dílu"), lambda d: d.parts.__setitem__(new, part))
+        if error:
+            self._message(error)
+            return
+        self.canvas.set_tool()
+        session.select([new])
+
+    def paint(self, painter: QPainter) -> None:
+        canvas = self.canvas
+        path = QPainterPath()
+        ahead = [] if self._arc and self._via is None else [(self._pos, self._via)]
+        points = [*self.points, *ahead]
+        for i, (p, via) in enumerate(points):
+            q = canvas.to_screen(p)
+            if i == 0:
+                path.moveTo(q)
+                continue
+            if via:
+                try:
+                    for r in arc_through(points[i - 1][0], via, p).flatten(0.2 / canvas.scale)[1:]:
+                        path.lineTo(canvas.to_screen(r))
+                    continue
+                except ShapeError:
+                    pass
+            path.lineTo(q)
+        painter.setPen(canvas.pen("chosen_line", 1.8))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+        for p, _ in self.points:
+            canvas.paint_handle(painter, p)
+        if self._via:
+            canvas.paint_handle(painter, self._via, round_=True)
+        canvas.paint_handle(painter, self._pos, active=self._snapped)
+        if not self._entry:
+            text = f"y {self._pos[0]:.6g}   z {self._pos[1]:.6g}"
+            if self.points:
+                last = self.points[-1][0]
+                text += (f"   Δ {self._pos[0] - last[0]:.6g}; {self._pos[1] - last[1]:.6g}"
+                         f"   L {math.dist(self._pos, last):.6g}")
+            canvas.paint_label(painter, canvas.to_screen(self._pos), text)
+
+
+class NodeTool(Tool):
+    """Úprava hotového obrysu: tažení, vkládání a mazání uzlů."""
+
+    def __init__(self, canvas, part_id: str, message: Callable[[str], None] | None = None):
+        super().__init__(canvas)
+        self.part_id = part_id
+        self.chosen: str | None = None
+        self._hover: str | None = None
+        self._drag = False
+        self._message = message or (lambda _text: None)
+        self.hint = tr("Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · "
+                       "Delete smaže uzel · Esc konec úprav")
+
+    @property
+    def _part(self):
+        return self.session.resolved.parts.get(self.part_id)
+
+    def _nodes(self) -> dict[str, Pt]:
+        outline = self.session.document.parts[self.part_id].outline
+        return {n.id: self._part.points[n.id] for loop in outline.loops for n in loop} if self._part else {}
+
+    def _node_at(self, q: QPointF) -> str | None:
+        near = [((self.canvas.to_screen(p) - q).manhattanLength(), n) for n, p in self._nodes().items()]
+        best = min(near, default=(math.inf, None))
+        return best[1] if best[0] <= 10 else None
+
+    def _edge_at(self, q: QPointF) -> str | None:
+        p, best, found = self.canvas.to_world(q), 9.0, None
+        for name, edge in self._part.edges.items() if self._part else ():
+            d1, d2 = edge.project(p, "mid")
+            if abs(d1) <= edge.length / 2 and abs(d2) * self.canvas.scale < best:
+                best, found = abs(d2) * self.canvas.scale, name
+        return found
+
+    def model_changed(self) -> None:
+        part = self.session.document.parts.get(self.part_id)
+        if part is None or part.outline is None or self.session.selection != [self.part_id]:
+            self.canvas.set_tool()
+
+    def press(self, e: QMouseEvent) -> None:
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        self.chosen = self._node_at(e.position())
+        self._drag = False
+        self._start = e.position()
+        if self.chosen is None and self._edge_at(e.position()) is None \
+                and self.canvas.part_at(self.canvas.to_world(e.position())) != self.part_id:
+            self.canvas.set_tool()
+        self.canvas.update()
+
+    def move(self, e: QMouseEvent) -> None:
+        if not e.buttons() & Qt.MouseButton.LeftButton or self.chosen is None:
+            self._hover = self._node_at(e.position())
+            self.canvas.update()
+            return
+        if not self._drag and (e.position() - self._start).manhattanLength() < 4:
+            return
+        self._drag = True
+        p, _ = self.canvas.snap_point(self.canvas.to_world(e.position()), e.modifiers(), skip=self.part_id)
+        local, node, pid = self._part.transform.inverse().apply(p), self.chosen, self.part_id
+        self.session.preview(lambda d: move_node(d, pid, node, local))
+
+    def release(self, e: QMouseEvent) -> None:
+        if self._drag:
+            self.session.commit_preview(tr("Posunutí uzlu"))
+        self._drag = False
+
+    def double_click(self, e: QMouseEvent) -> None:
+        edge = self._edge_at(e.position())
+        if edge and self._node_at(e.position()) is None:
+            world, res = self.canvas.to_world(e.position()), self.session.resolved
+            added: list[str] = []
+            error = self.session.change(tr("Vložení uzlu"), lambda d: added.append(
+                split_edge(d, res, self.part_id, edge, world)))
+            self.chosen = added[0] if added and not error else None
+            self._message(error or "")
+
+    def key(self, e: QKeyEvent) -> bool:
+        res, pid, node = self.session.resolved, self.part_id, self.chosen
+        if e.key() == Qt.Key.Key_Escape:
+            if self._drag:
+                self._drag, self.chosen = False, None
+                self.session.cancel_preview()
+            else:
+                self.canvas.set_tool()
+            return True
+        if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if node:
+                self.chosen = None
+                self._message(self.session.change(tr("Smazání uzlu"),
+                                                  lambda d: remove_node(d, res, pid, node)) or "")
+            return True
+        if e.key() == Qt.Key.Key_A:
+            edge = self._edge_at(QPointF(self.canvas.mapFromGlobal(self.canvas.cursor().pos())))
+            if edge is None and node:
+                edge = next(n.edge for loop in self.session.document.parts[pid].outline.loops
+                            for n in loop if n.id == node)
+            if edge:
+                self._message(self.session.change(tr("Oblouk"), lambda d: bend_edge(d, res, pid, edge)) or "")
+            return True
+        return False
+
+    def leave(self) -> None:
+        if self._drag:
+            self.session.cancel_preview()
+
+    def paint(self, painter: QPainter) -> None:
+        for name, p in self._nodes().items():
+            self.canvas.paint_handle(painter, p, name in (self._hover, self.chosen))
+        named = self.chosen or self._hover
+        if named in self._nodes():
+            p = self._nodes()[named]
+            self.canvas.paint_label(painter, self.canvas.to_screen(p),
+                                    f"{point_label(named)}   y {p[0]:.6g}   z {p[1]:.6g}")

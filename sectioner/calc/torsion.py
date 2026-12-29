@@ -85,8 +85,7 @@ def _boundary(polygon: Polygon, h: float) -> tuple[np.ndarray, np.ndarray]:
         if len(points) > MAX_POINTS:
             raise TorsionError(tr("Tvar je na výpočet krutu příliš členitý."))
         mid, length = (a + b) / 2, np.hypot(*(b - a).T)
-        # třetí nejbližší bod ke středu úseku je první, který není jeho koncem
-        near = cKDTree(points).query(mid, k=min(3, len(points)))[0][:, -1]
+        near = cKDTree(points).query(mid)[0]     # konce úseku jsou přesně na kružnici
         split = (near < length / 2 * (1 - 1e-6)) & (length > shortest)
         if not split.any():
             return points, np.concatenate((a, b))

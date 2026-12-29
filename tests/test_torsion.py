@@ -178,3 +178,14 @@ def test_box_with_two_cells():
     r = compute_torsion([body], [body])
     around, cells = 50 + 50 + 40, 2 * 50 * 40        # ∮ds/t po obvodu a plocha obou komor, t = 2
     assert r.IT_joined == pytest.approx(4 * cells**2 / (2 * around / 2), rel=0.05)   # přepážkou tok neteče
+
+
+@pytest.mark.parametrize("t, r, gap, angle", [(1.5, 3, 0, 0), (1, 1, 0.003, 17), (2.3, 4, 0, 63), (1.5, 2, 0, 17)])
+def test_bent_profile_riveted_on_straps(t, r, gap, angle):
+    # ohyb odchází od příložky tečně, mezi nimi zůstává ostrá spára
+    d = doc(part("a", "ext_l", at(angle=angle), h=40, b=40, tw=4, tf=4, r1=4),
+            part("p1", "rect", on_edge("a", "web_out", "bottom.mid"), b=30, h=3),
+            part("p2", "rect", on_edge("p1", "top", "bottom.mid"), b=25, h=2),
+            part("p3", "bent_l", on_edge("p2", "top", "flange_out.mid", 0, gap), h=20, b=20, t=t, r=r))
+    r = compute_torsion(*torsion_solids(resolve(d)))
+    assert r.reasons == {} and r.IT_joined > 3 * r.IT_separate

@@ -31,7 +31,7 @@ def _arc_by_radius(p: Pt, q: Pt, r: float) -> Arc:
     return Arc(center, size, math.atan2(p[1] - center[1], p[0] - center[0]), 2 * half * side)
 
 
-def _arc_through(p: Pt, via: Pt, q: Pt) -> Arc:
+def arc_through(p: Pt, via: Pt, q: Pt) -> Arc:
     ay, az, by, bz = via[0] - p[0], via[1] - p[1], q[0] - p[0], q[1] - p[1]
     cross = 2 * (ay * bz - az * by)
     scale = max(math.hypot(ay, az), math.hypot(by, bz))
@@ -51,7 +51,7 @@ def _segment(p: Pt, node: _Node) -> Segment:
     if math.dist(p, q) < 1e-9:
         raise ShapeError(tr("Dva sousední uzly leží na stejném místě."))
     if via is not None:
-        return _arc_through(p, via, q)
+        return arc_through(p, via, q)
     return Line(p, q) if r is None else _arc_by_radius(p, q, r)
 
 
