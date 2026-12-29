@@ -148,8 +148,8 @@ class SectionProperties:
     W2_neg: float
     Sy_max: float
     Sz_max: float
-    Wpl_y: float
-    Wpl_z: float
+    Wpl_y: float | None
+    Wpl_z: float | None
 
 
 def _rings(geom: BaseGeometry) -> list[np.ndarray]:
@@ -225,10 +225,10 @@ def _safe(value: float, distance: float) -> float:
     return value / abs(distance) if abs(distance) > 1e-12 else 0.0
 
 
-def section_properties(resolved: Resolved, perimeter: bool = True) -> SectionProperties | None:
+def section_properties(resolved: Resolved, full: bool = True) -> SectionProperties | None:
     """Veličiny průřezu, nebo None, když je prázdný nebo má zadání chybu.
 
-    Obvod potřebuje spojit všechna tělesa, při tažení se proto dá vynechat.
+    Bez ``full`` se vynechá obvod a plastické moduly, aby tažení zůstalo plynulé.
     """
     asm = resolved.assembly
     if resolved.errors or not asm.top:
@@ -273,9 +273,9 @@ def section_properties(resolved: Resolved, perimeter: bool = True) -> SectionPro
     flat = _Slicer(rings)
     upright = _Slicer([np.column_stack((-r[:, 1], r[:, 0])) for r in rings])
     length = None
-    if perimeter and any(x.kind == "touch" for x in asm.contacts):
+    if full and any(x.kind == "touch" for x in asm.contacts):
         length = sum(p.length for p in asm.joined)
-    elif perimeter:
+    elif full:
         length = sum(asm.parts[n[0]].region.perimeter if len(n) == 1 and n[0] in asm.parts else s.length
                      for n, s in zip(asm.clusters, solids, strict=True))
     A = c.A
@@ -289,7 +289,8 @@ def section_properties(resolved: Resolved, perimeter: bool = True) -> SectionPro
         Wz_left=_safe(c.Izz, y_left), Wz_right=_safe(c.Izz, y_right),
         W1_pos=_safe(I1, e1p), W1_neg=_safe(I1, e1n), W2_pos=_safe(I2, e2p), W2_neg=_safe(I2, e2n),
         Sy_max=flat.above(0.0)[1], Sz_max=upright.above(0.0)[1],
-        Wpl_y=flat.plastic_modulus(), Wpl_z=upright.plastic_modulus())
+        Wpl_y=flat.plastic_modulus() if full else None,
+        Wpl_z=upright.plastic_modulus() if full else None)
 
 
 def moments_about(p: SectionProperties, y: float, z: float, angle: float = 0.0) -> tuple[float, float, float]:

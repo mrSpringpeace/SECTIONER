@@ -170,10 +170,10 @@ def test_two_hundred_connected_parts_drag_smoothly():
     d = doc(part("skin", "rect", b=8000, h=2),
             *(part(f"p{i}", "ext_l", on_edge("skin", "top", "flange_out.mid", 40 * i - 3980),
                    h=20, b=20, tw=2, tf=2, r1=2) for i in range(199)))
-    section_properties(resolve(d), perimeter=False)
+    section_properties(resolve(d), full=False)
     d.parts["p7"].placement.d1 = "-3699"
     t = time.perf_counter()
-    q = section_properties(resolve(d), perimeter=False)
+    q = section_properties(resolve(d), full=False)
     assert time.perf_counter() - t < 0.25 and q.perimeter is None
     assert section_properties(resolve(d)).perimeter > 16000
 

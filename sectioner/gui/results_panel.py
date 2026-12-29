@@ -139,8 +139,12 @@ class ResultsPanel(QWidget):
             self.rows[key] = item
 
     def _set(self, key: str, text: str, tip: str = "") -> None:
-        self.rows[key].setText(2, text)
-        self.rows[key].setToolTip(2, tip)
+        row = self.rows[key]
+        if row.text(2) != text:
+            row.setText(2, text)
+        if row.toolTip(2) != tip:
+            row.setToolTip(1, tip)
+            row.setToolTip(2, tip)
 
     def value(self, key: str) -> str:
         return self.rows[key].text(2)

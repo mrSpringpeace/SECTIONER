@@ -51,7 +51,7 @@ class Session(QObject):
     def _show(self, doc: Document, resolved: Resolved) -> None:
         self._document, self.resolved = doc, resolved
         self.properties: SectionProperties | None = section_properties(
-            resolved, perimeter=not self.is_previewing)
+            resolved, full=not self.is_previewing)
         self.torsion = None
         self._ticket += 1
         if self.is_previewing or self.properties is None:

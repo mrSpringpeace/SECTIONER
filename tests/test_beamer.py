@@ -3,13 +3,14 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 
 import pytest
 from builders import at, doc, on_edge, part
 
 from sectioner.calc.area import section_properties
 from sectioner.io.beamer import beamer_section, save_beamer
-from sectioner.io.sect import save_sect
+from sectioner.io.sect import load_sect, save_sect
 from sectioner.model.document import Operation
 from sectioner.model.resolve import resolve
 
@@ -43,6 +44,7 @@ CASES = {
     "úhelník": doc(part("a", "ext_l", at(5, 9, 25, mirror=True), h=40, b=25, tw=3, tf=2, r1=3)),
     "malý kruh": doc(part("a", "circle", d=2)),
     "plechy": plates(),
+    "podélník": load_sect(Path(__file__).parent.parent / "examples" / "stringer.sect"),
 }
 
 
