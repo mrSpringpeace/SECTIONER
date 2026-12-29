@@ -58,7 +58,7 @@ def test_moments_follow_rotation_and_mirror(mirror):
 
 def test_product_of_inertia_sign():
     m = region_moments(Region(poly((0, 0), (2, 0), (2, 3), (0, 3))))
-    assert m.Iyz == pytest.approx(4 / 2 * 9 / 2)
+    assert m.about(0, 0)[2] == pytest.approx(4 / 2 * 9 / 2)
 
 
 def test_transform_composition_and_inverse():

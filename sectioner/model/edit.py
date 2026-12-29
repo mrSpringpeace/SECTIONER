@@ -19,14 +19,16 @@ from .document import (
     map_part_expressions,
 )
 from .expr import ExprError, evaluate, format_number, is_plain_number, is_valid_name, names_in, rename
-from .resolve import Resolved, anchor_frame, part_order, resolve
+from .resolve import Resolved, anchor_frame, build_local, part_order, resolve
+from .shapes import ShapeError
 
 
-def _offsets(doc: Document, resolved: Resolved, p: Placement, goal: Pt) -> tuple[float, float]:
-    """Vzdálenosti, se kterými vztažný bod dílu padne do bodu ``goal``."""
+def _offsets(doc: Document, resolved: Resolved, p: Placement, goal: Pt,
+             near: float | None = None) -> tuple[float, float]:
+    """Vzdálenosti, se kterými vztažný bod dílu padne do bodu ``goal``; ``near`` viz :meth:`Edge.project`."""
     if p.kind == "edge" and p.target:
         anchor_frame(doc, resolved, p, 0.0)   # ohlásí chybějící cíl
-        return resolved.parts[p.target.part].edges[p.target.name].project(goal, p.datum)
+        return resolved.parts[p.target.part].edges[p.target.name].project(goal, p.datum, near)
     o = anchor_frame(doc, resolved, p, 0.0).origin
     return goal[0] - o[0], goal[1] - o[1]
 
@@ -44,13 +46,16 @@ def _keep(text: str, value: float, values: dict[str, float], period: float = 0.0
 
 def rebase(doc: Document, resolved: Resolved, part_id: str, **changes) -> Placement:
     """Změní vztažný bod nebo cíl a přepočítá vzdálenosti tak, aby se díl nepohnul."""
-    p = replace(doc.parts[part_id].placement, **changes)
+    old = doc.parts[part_id].placement
+    p = replace(old, **changes)
     if p.kind == "origin":
         p.target, p.relative_angle = None, False
     part = resolved.parts[part_id]
     if p.ref not in part.points:
         raise ModelError(tr("Bod „{name}“ na dílu není.", name=p.ref))
-    d1, d2 = _offsets(doc, resolved, p, part.points[p.ref])
+    kept = p.kind == "edge" and (p.kind, p.target, p.datum) == (old.kind, old.target, old.datum)
+    near = evaluate(old.d1, resolved.values) if kept else None
+    d1, d2 = _offsets(doc, resolved, p, part.points[p.ref], near)
     p.d1, p.d2 = _keep(p.d1, d1, resolved.values), _keep(p.d2, d2, resolved.values)
     angle = part.transform.angle
     if p.kind == "edge" and p.relative_angle:
@@ -64,7 +69,11 @@ def move_by(doc: Document, resolved: Resolved, part_id: str, dy: float, dz: floa
     """Posune díl v rámci jeho kotvy. Vzdálenost zadaná výrazem se nemění."""
     p = replace(doc.parts[part_id].placement)
     y, z = resolved.parts[part_id].points[p.ref]
-    d1, d2 = _offsets(doc, resolved, p, (y + dy, z + dz))
+    goal, now = (y + dy, z + dz), evaluate(p.d1, resolved.values)
+    d1, d2 = _offsets(doc, resolved, p, goal, now if p.kind == "edge" else None)
+    if p.kind == "edge" and not is_plain_number(p.d1):
+        f = anchor_frame(doc, resolved, p, now)
+        d2 = (goal[0] - f.origin[0]) * f.out[0] + (goal[1] - f.origin[1]) * f.out[1]
     if is_plain_number(p.d1):
         p.d1 = _keep(p.d1, d1, resolved.values)
     if is_plain_number(p.d2):
@@ -144,11 +153,15 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
     built = resolved.parts.get(part_id)
     part = replace(old, outline=outline, points=[replace(c) for c in old.points])
     same = _same_edges(old.outline or Outline(), outline)
-    nodes = {n.id for loop in outline.loops for n in loop}
-    fixed = {"origin", "centroid", *nodes, *(c.name for c in old.points)}
+    try:
+        _, points = build_local(replace(part, points=[]), resolved.values)
+    except ShapeError as e:
+        raise ModelError(str(e)) from None
+    own = {c.name for c in old.points}
 
     def survives(point: str) -> bool:
-        return point in fixed or point.rpartition(".")[0] in same
+        edge, dot, _ = point.rpartition(".")
+        return point in own or point in points and (not dot or edge in same)
     if built:
         for c in part.points:
             if not survives(c.base):

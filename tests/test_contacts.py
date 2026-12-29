@@ -53,7 +53,7 @@ def test_overlap_counts_once():
 def test_corner_touch_stays_two_bodies():
     d = doc(part("a", "rect", b=10, h=2), part("b", "rect", at(10, 2), b=10, h=2))
     contacts, joined = outcome(d)
-    assert len(joined) == 2 and all(k == "touch" and size < 0.05 for k, size in contacts)
+    assert len(joined) == 2 and [k for k, _ in contacts] == ["point"]
 
 
 @pytest.mark.parametrize("d", [80.0, 200.0])
@@ -65,10 +65,10 @@ def test_strap_on_a_curved_face(d):
     assert not joined[0].interiors
 
 
-def test_tangent_circles_touch():
-    contacts, _ = outcome(doc(part("a", "circle", at(angle=0.2), d=200),
+def test_tangent_circles_touch_in_a_point():
+    contacts, joined = outcome(doc(part("a", "circle", at(angle=0.2), d=200),
                               part("b", "circle", at(200, 0, 0.7), d=200)))
-    assert [k for k, _ in contacts] == ["touch"]
+    assert [k for k, _ in contacts] == ["point"] and len(joined) == 2
 
 
 def test_accepted_pairs_are_silent():

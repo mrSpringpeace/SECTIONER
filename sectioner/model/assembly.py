@@ -56,7 +56,7 @@ class Assembly:
 
     @property
     def warnings(self) -> list[Contact]:
-        """Mezery a překryvy, které uživatel nepotvrdil jako záměr."""
+        """Mezery, překryvy a dotyky v bodě, které uživatel nepotvrdil jako záměr."""
         return [c for c in self.contacts if c.kind != "touch" and frozenset((c.a, c.b)) not in self.accepted]
 
     @cached_property
@@ -66,7 +66,7 @@ class Assembly:
 
     @cached_property
     def _touching(self) -> list[list[str]]:
-        return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind != "gap"])
+        return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind in ("touch", "overlap")])
 
     def separate_with(self, tol: Tol) -> list[Polygon]:
         out: list[Polygon] = []

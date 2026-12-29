@@ -182,6 +182,8 @@ def loads(text: str) -> Document:
         raise SectError(tr("Soubor uložila novější verze programu."))
     if version != VERSION or "model" not in raw:
         raise _Reader.wrong("version" if version != VERSION else "model")
+    if raw.get("units", "mm") != "mm":
+        raise SectError(tr("Soubor není v milimetrech."))
     m = _Reader(raw["model"], "model")
     parts = _by_key([(p.id, p) for p in map(_part, m.readers("parts"))], "model.parts")
     operations = [Operation(r.text("id"), r.text("name"),

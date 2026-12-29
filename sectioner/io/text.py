@@ -82,13 +82,15 @@ def _fresh(prefix: str, used: set[str]) -> Iterator[str]:
 
 
 def _identify(new: Outline, old: Outline | None) -> None:
-    """Dá uzlům trvalá jména; nezměněné a přepsané řádky si nechají ta původní."""
+    """Dá uzlům trvalá jména. Uzel, který zůstal na místě, si nechá své i při změně oblouku,
+    přepsané řádky je převezmou, jen když jich je stejný počet."""
     before = [n for loop in old.loops for n in loop] if old else []
     nodes = [n for loop in new.loops for n in loop]
-    matcher = SequenceMatcher(a=[_row(n) for n in before], b=[_row(n) for n in nodes], autojunk=False)
+    where = [[(_word(n.y), _word(n.z)) for n in row] for row in (before, nodes)]
+    matcher = SequenceMatcher(a=where[0], b=where[1], autojunk=False)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag in ("equal", "replace"):
-            for a, b in zip(before[i1:i2], nodes[j1:j2], strict=False):
+        if tag == "equal" or tag == "replace" and i2 - i1 == j2 - j1:
+            for a, b in zip(before[i1:i2], nodes[j1:j2], strict=True):
                 b.id, b.edge = a.id, a.edge
     ids = _fresh("n", {n.id for n in before})
     edges = _fresh("e", {n.edge for n in before})

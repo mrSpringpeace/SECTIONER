@@ -217,8 +217,11 @@ class Edge:
         along, out, _ = self._arc_axes(angle)
         return Frame(s.at(angle), along, out)
 
-    def project(self, pt: Pt, datum: str) -> tuple[float, float]:
-        """Vzdálenosti (podél, ven), které od hrany vedou k bodu ``pt``."""
+    def project(self, pt: Pt, datum: str, near: float | None = None) -> tuple[float, float]:
+        """Vzdálenosti (podél, ven), které od hrany vedou k bodu ``pt``.
+
+        Ke kružnici vedou kolmice dvě; ``near`` vybere tu, jejíž vzdálenost podél je mu blíž.
+        """
         s = self.seg
         if isinstance(s, Arc) and s.radius > 0:
             vy, vz = pt[0] - s.center[0], pt[1] - s.center[1]
@@ -229,6 +232,10 @@ class Edge:
             else:
                 angle = math.atan2(vz, vy)
                 delta = math.remainder(angle - base, 2 * math.pi)
+                if near is not None:
+                    _, _, turn = self._arc_axes(base)
+                    hint = turn * near / s.radius
+                    delta = hint + math.remainder(delta - hint, math.pi)
             _, out, turn = self._arc_axes(base + delta)
             foot = s.at(base + delta)
             return turn * delta * s.radius, (pt[0] - foot[0]) * out[0] + (pt[1] - foot[1]) * out[1]

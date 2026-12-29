@@ -90,6 +90,8 @@ def _build(loops: tuple[tuple[_Node, ...], ...]) -> BuiltShape:
     for i, hole in enumerate(holes):
         if any(shapely.intersection(hole, h).area > 1e-9 for h in holes[:i]):
             raise ShapeError(tr("Díry se překrývají."))
+    if not Polygon(outer.exterior, [h.exterior for h in holes]).is_valid:
+        raise ShapeError(tr("Díra se dotýká okraje nebo jiné díry."))
     corners = {"origin": (0.0, 0.0), **{n[0]: n[2] for nodes in loops for n in nodes}}
     return BuiltShape(Region(contours[0], tuple(contours[1:])), edges, corners)
 

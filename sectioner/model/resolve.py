@@ -19,6 +19,9 @@ from .expr import ExprError, evaluate, names_in
 from .outline import build_outline
 from .shapes import BuiltShape, ShapeError, build_shape
 
+LIMIT = 1e7          # největší rozměr nebo vzdálenost [mm]
+MIN_THICKNESS = 1e-4  # nejmenší střední tloušťka dílu [mm]
+
 
 @dataclass
 class ResolvedPart:
@@ -107,9 +110,12 @@ def _resolve_parameters(doc: Document, out: Resolved) -> None:
 
 def _number(text: str, values: dict[str, float], what: str) -> float:
     try:
-        return evaluate(text, values)
+        value = evaluate(text, values)
     except ExprError as e:
         raise ModelError(f"{what}: {e}") from None
+    if abs(value) > LIMIT:
+        raise ModelError(tr("{what}: hodnota je příliš velká.", what=what))
+    return value
 
 
 def build_local(part: Part, values: dict[str, float]) -> tuple[BuiltShape, dict[str, Pt]]:
@@ -119,10 +125,14 @@ def build_local(part: Part, values: dict[str, float]) -> tuple[BuiltShape, dict[
         shape = build_outline(part.outline, lambda text: _number(text, values, tr("uzel")))
     else:
         shape = _cached_shape(part.kind, dims)
+    if not shape.moments.A > MIN_THICKNESS / 2 * shape.region.perimeter:
+        raise ModelError(tr("Tvar nemá skoro žádnou plochu."))
     points = dict(shape.points)
     for c in part.points:
         if c.base not in points:
             raise ModelError(tr("Bod „{name}“ na dílu není.", name=c.base))
+        if c.name in points:
+            raise ModelError(tr("Bod „{name}“ už na dílu je.", name=c.name))
         y, z = points[c.base]
         points[c.name] = (y + _number(c.dy, values, c.name), z + _number(c.dz, values, c.name))
     return shape, points
@@ -210,6 +220,8 @@ def resolve(doc: Document) -> Resolved:
             built[pid] = out.parts[pid] = ResolvedPart(pid, shape, _place(doc, out, part, points), points)
         except (ModelError, ShapeError) as e:
             out.errors[pid] = str(e)
+        except ArithmeticError:
+            out.errors[pid] = tr("Tvar nejde s těmito rozměry spočítat.")
     out.parts = {pid: built[pid] for pid in doc.parts if pid in built}
     _check_operations(doc, out)
     return out

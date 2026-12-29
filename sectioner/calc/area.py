@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -20,43 +20,60 @@ _GAUSS_ARC = np.polynomial.legendre.leggauss(12)
 
 @dataclass(frozen=True)
 class Moments:
-    """Plocha, statické momenty a momenty setrvačnosti k počátku.
+    """Plocha, těžiště a momenty setrvačnosti k osám těžištěm.
 
-    ``Sy = ∫z dA``, ``Sz = ∫y dA``, ``Iyy = ∫z² dA``, ``Izz = ∫y² dA``, ``Iyz = ∫yz dA``.
+    ``Iyy = ∫z² dA``, ``Izz = ∫y² dA``, ``Iyz = ∫yz dA``. Vztah k vlastnímu těžišti drží přesnost
+    i u průřezu daleko od počátku.
     """
     A: float = 0.0
-    Sy: float = 0.0
-    Sz: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
     Iyy: float = 0.0
     Izz: float = 0.0
     Iyz: float = 0.0
 
+    @classmethod
+    def from_origin(cls, A: float, Sy: float, Sz: float, Iyy: float, Izz: float, Iyz: float) -> Moments:
+        """Z hodnot k počátku; ``Sy = ∫z dA``, ``Sz = ∫y dA``."""
+        if A == 0:
+            return cls()
+        y, z = Sz / A, Sy / A
+        return cls(A, y, z, Iyy - Sy * z, Izz - Sz * y, Iyz - Sy * y)
+
     def __add__(self, o: Moments) -> Moments:
-        return Moments(self.A + o.A, self.Sy + o.Sy, self.Sz + o.Sz,
-                       self.Iyy + o.Iyy, self.Izz + o.Izz, self.Iyz + o.Iyz)
+        if self.A == 0:
+            return o
+        A = self.A + o.A
+        if o.A == 0 or A == 0:
+            return self if A else Moments()
+        share = o.A / A
+        dy, dz = o.y - self.y, o.z - self.z
+        w = self.A * share
+        return Moments(A, self.y + share * dy, self.z + share * dz, self.Iyy + o.Iyy + w * dz * dz,
+                       self.Izz + o.Izz + w * dy * dy, self.Iyz + o.Iyz + w * dy * dz)
+
+    def about(self, y: float, z: float) -> tuple[float, float, float]:
+        """Momenty (Iyy, Izz, Iyz) k rovnoběžným osám v bodě (y, z)."""
+        dy, dz = self.y - y, self.z - z
+        return self.Iyy + self.A * dz * dz, self.Izz + self.A * dy * dy, self.Iyz + self.A * dy * dz
 
     def shifted(self, dy: float, dz: float) -> Moments:
         """Momenty téhož tvaru posunutého o (dy, dz)."""
-        A, Sy, Sz = self.A, self.Sy, self.Sz
-        return Moments(A, Sy + dz * A, Sz + dy * A,
-                       self.Iyy + 2 * dz * Sy + dz * dz * A,
-                       self.Izz + 2 * dy * Sz + dy * dy * A,
-                       self.Iyz + dy * Sy + dz * Sz + dy * dz * A)
+        return replace(self, y=self.y + dy, z=self.z + dz)
 
     def transformed(self, tf: Transform) -> Moments:
         m = -1.0 if tf.mirror else 1.0
         c, s = math.cos(tf.angle), math.sin(tf.angle)
-        Sz, Iyz = m * self.Sz, m * self.Iyz
-        turned = Moments(
-            self.A, s * Sz + c * self.Sy, c * Sz - s * self.Sy,
+        Iyz = m * self.Iyz
+        return Moments(
+            self.A, *tf.apply((self.y, self.z)),
             c * c * self.Iyy + s * s * self.Izz + 2 * s * c * Iyz,
             s * s * self.Iyy + c * c * self.Izz - 2 * s * c * Iyz,
             s * c * (self.Izz - self.Iyy) + (c * c - s * s) * Iyz)
-        return turned.shifted(tf.dy, tf.dz)
 
     @property
     def centroid(self) -> tuple[float, float]:
-        return (self.Sz / self.A, self.Sy / self.A)
+        return (self.y, self.z)
 
 
 def _contour_moments(contour: Contour) -> Moments:
@@ -83,7 +100,7 @@ def _contour_moments(contour: Contour) -> Moments:
             dz.append(weights / 2 * (s.q[1] - s.p[1]))
     y, z, w = np.concatenate(ys), np.concatenate(zs), np.concatenate(dz)
     values = (w @ y, w @ (y * z), w @ (y * y) / 2, w @ (y * z * z), w @ y ** 3 / 3, w @ (y * y * z) / 2)
-    return Moments(*map(float, values)).shifted(y0, z0)
+    return Moments.from_origin(*map(float, values)).shifted(y0, z0)
 
 
 def region_moments(region: Region) -> Moments:
@@ -101,7 +118,7 @@ class SectionProperties:
     A: float
     cy: float
     cz: float
-    perimeter: float
+    perimeter: float | None
     Iy: float
     Iz: float
     Iyz: float
@@ -149,7 +166,7 @@ def polygon_moments(geom: BaseGeometry) -> Moments:
         y, z = ring[:, 0] - y0, ring[:, 1] - z0
         a, b, c, d = y[:-1], z[:-1], y[1:], z[1:]
         w = a * d - c * b
-        total = total + Moments(
+        total = total + Moments.from_origin(
             float(w.sum() / 2), float((w * (b + d)).sum() / 6), float((w * (a + c)).sum() / 6),
             float((w * (b * b + b * d + d * d)).sum() / 12), float((w * (a * a + a * c + c * c)).sum() / 12),
             float((w * (a * d + 2 * a * b + 2 * c * d + c * b)).sum() / 24)).shifted(float(y0), float(z0))
@@ -208,8 +225,11 @@ def _safe(value: float, distance: float) -> float:
     return value / abs(distance) if abs(distance) > 1e-12 else 0.0
 
 
-def section_properties(resolved: Resolved) -> SectionProperties | None:
-    """Veličiny průřezu, nebo None, když je prázdný nebo má zadání chybu."""
+def section_properties(resolved: Resolved, perimeter: bool = True) -> SectionProperties | None:
+    """Veličiny průřezu, nebo None, když je prázdný nebo má zadání chybu.
+
+    Obvod potřebuje spojit všechna tělesa, při tažení se proto dá vynechat.
+    """
     asm = resolved.assembly
     if resolved.errors or not asm.top:
         return None
@@ -221,8 +241,7 @@ def section_properties(resolved: Resolved) -> SectionProperties | None:
         exact = len(names) == 1 and names[0] in asm.parts
         total = total + (asm.parts[names[0]].moments if exact else polygon_moments(solid))
         solids.append(solid)
-    cy, cz = total.centroid
-    c = total.shifted(-cy, -cz)
+    c, (cy, cz) = total, total.centroid
 
     def reach(d: tuple[float, float]) -> float:
         """Vzdálenost krajního vlákna od těžiště ve směru ``d``."""
@@ -244,6 +263,7 @@ def section_properties(resolved: Resolved) -> SectionProperties | None:
         alpha = math.degrees(angle)
         if alpha <= -90 + 1e-9:
             alpha += 180
+            angle += math.pi
     n1, n2 = (-math.sin(angle), math.cos(angle)), (math.cos(angle), math.sin(angle))
     z_top, z_bot, y_right, y_left = reach((0, 1)), -reach((0, -1)), reach((1, 0)), -reach((-1, 0))
     e1p, e1n = reach(n1), -reach((-n1[0], -n1[1]))
@@ -252,14 +272,15 @@ def section_properties(resolved: Resolved) -> SectionProperties | None:
     rings = [r - (cy, cz) for s in solids for r in _rings(s)]
     flat = _Slicer(rings)
     upright = _Slicer([np.column_stack((-r[:, 1], r[:, 0])) for r in rings])
-    if any(x.kind == "touch" for x in asm.contacts):
-        perimeter = sum(p.length for p in asm.joined)
-    else:
-        perimeter = sum(asm.parts[n[0]].region.perimeter if len(n) == 1 and n[0] in asm.parts else s.length
-                        for n, s in zip(asm.clusters, solids, strict=True))
+    length = None
+    if perimeter and any(x.kind == "touch" for x in asm.contacts):
+        length = sum(p.length for p in asm.joined)
+    elif perimeter:
+        length = sum(asm.parts[n[0]].region.perimeter if len(n) == 1 and n[0] in asm.parts else s.length
+                     for n, s in zip(asm.clusters, solids, strict=True))
     A = c.A
     return SectionProperties(
-        A=A, cy=cy, cz=cz, perimeter=perimeter,
+        A=A, cy=cy, cz=cz, perimeter=length,
         Iy=c.Iyy, Iz=c.Izz, Iyz=c.Iyz, Ip=c.Iyy + c.Izz, I1=I1, I2=I2, alpha=alpha,
         iy=math.sqrt(c.Iyy / A), iz=math.sqrt(c.Izz / A), i1=math.sqrt(I1 / A), i2=math.sqrt(I2 / A),
         z_top=z_top, z_bot=z_bot, y_left=y_left, y_right=y_right,
@@ -273,6 +294,6 @@ def section_properties(resolved: Resolved) -> SectionProperties | None:
 
 def moments_about(p: SectionProperties, y: float, z: float, angle: float = 0.0) -> tuple[float, float, float]:
     """Momenty (Iy, Iz, Iyz) k osám v bodě (y, z) natočeným o ``angle`` [°]."""
-    m = Moments(p.A, 0.0, 0.0, p.Iy, p.Iz, p.Iyz).shifted(p.cy - y, p.cz - z)
-    m = m.transformed(Transform(-math.radians(angle)))
+    Iyy, Izz, Iyz = Moments(p.A, p.cy, p.cz, p.Iy, p.Iz, p.Iyz).about(y, z)
+    m = Moments(p.A, 0.0, 0.0, Iyy, Izz, Iyz).transformed(Transform(-math.radians(angle)))
     return m.Iyy, m.Izz, m.Iyz

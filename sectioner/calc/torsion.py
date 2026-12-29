@@ -249,6 +249,8 @@ def _analyse(polygon: Polygon) -> tuple[BodyTorsion, tuple[float, float]]:
 
 
 def compute_torsion(joined: Sequence[Polygon], separate: Sequence[Polygon]) -> TorsionResult:
+    if not joined or not separate:
+        return failed(tr("Průřez je prázdný nebo má chybu v zadání."))
     out, reasons = TorsionResult(), {}
 
     def attempt(bodies: Sequence[Polygon]) -> list | str:
@@ -278,5 +280,7 @@ def compute_torsion(joined: Sequence[Polygon], separate: Sequence[Polygon]) -> T
 
 
 def torsion_solids(resolved: Resolved) -> tuple[list[Polygon], list[Polygon]]:
-    """Spojená a volná tělesa pro výpočet krutu."""
+    """Spojená a volná tělesa pro výpočet krutu; při chybě v zadání žádná."""
+    if resolved.errors:
+        return [], []
     return resolved.assembly.joined, resolved.assembly.separate
