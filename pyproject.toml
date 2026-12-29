@@ -4,7 +4,7 @@ addopts = "-ra"
 markers = ["slow: finite-element torsion runs"]
 
 [tool.ruff]
-line-length = 110
+line-length = 115
 target-version = "py311"
 
 [tool.ruff.lint]

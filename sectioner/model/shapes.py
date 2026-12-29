@@ -1,0 +1,340 @@
+"""Parametrické tvary s pojmenovanými hranami.
+
+Jméno hrany ani bodu nezávisí na rozměrech, aby na ně šlo trvale kotvit. Rádius 0 proto
+hranu nezruší, jen ji zkrátí na nulu.
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from functools import cached_property
+
+from ..calc.area import Moments, region_moments
+from ..geometry.curves import Arc, Contour, Edge, Line, Pt, Region, Segment
+from ..i18n import tr
+
+
+class ShapeError(ValueError):
+    """Z rozměrů nejde tvar sestavit; ``dim`` je klíč rozměru, který vadí."""
+
+    def __init__(self, message: str, dim: str = ""):
+        super().__init__(message)
+        self.dim = dim
+
+
+@dataclass(frozen=True)
+class DimDef:
+    key: str
+    label: str
+    default: float | None = None   # None = nepovinný, dopočítá se
+    hint: str = ""
+
+
+@dataclass(frozen=True)
+class BuiltShape:
+    region: Region
+    edges: dict[str, Edge]
+    corners: dict[str, Pt] = field(default_factory=dict)
+
+    @cached_property
+    def moments(self) -> Moments:
+        return region_moments(self.region)
+
+    @cached_property
+    def points(self) -> dict[str, Pt]:
+        """Všechny body, za které jde díl uchopit nebo na ně kotvit."""
+        out: dict[str, Pt] = {"centroid": self.moments.centroid, **self.corners}
+        for name, e in self.edges.items():
+            out[f"{name}.a"], out[f"{name}.mid"], out[f"{name}.b"] = e.a, e.mid, e.b
+            if isinstance(e.seg, Arc):
+                out[f"{name}.center"] = e.seg.center
+        return out
+
+
+@dataclass(frozen=True)
+class ShapeKind:
+    key: str
+    label: str
+    group: str
+    dims: tuple[DimDef, ...]
+    build: Callable[[dict[str, float]], BuiltShape]
+
+
+@dataclass(frozen=True)
+class _V:
+    """Vrchol obrysu: hrana, která z něj vede, a případné zaoblení."""
+    y: float
+    z: float
+    edge: str
+    arc: str = ""
+    r: float = 0.0
+    dim: str = ""
+
+
+def _outline(vertices: list[_V], corners: dict[str, Pt] | None = None) -> BuiltShape:
+    """Obrys proti směru hodin z vrcholů; zaoblí vypuklé rohy i kouty."""
+    n = len(vertices)
+    heads = []
+    for v, w in zip(vertices, vertices[1:] + vertices[:1], strict=True):
+        length = math.hypot(w.y - v.y, w.z - v.z)
+        heads.append(((w.y - v.y) / length, (w.z - v.z) / length, length))
+    trims, arcs = [], []
+    for i, v in enumerate(vertices):
+        (uy, uz, _), (wy, wz, _) = heads[i - 1], heads[i]
+        turn = math.atan2(uy * wz - uz * wy, uy * wy + uz * wz)
+        trim = v.r * math.tan(abs(turn) / 2)
+        side = 1 if turn > 0 else -1
+        start = (v.y - uy * trim, v.z - uz * trim)
+        center = (start[0] - uz * v.r * side, start[1] + uy * v.r * side)
+        arcs.append(Arc(center, v.r, math.atan2(uz, uy) - side * math.pi / 2, turn))
+        trims.append(trim)
+    segments: list[Segment] = []
+    edges: dict[str, Edge] = {}
+    for i, v in enumerate(vertices):
+        w, k = vertices[(i + 1) % n], (i + 1) % n
+        uy, uz, length = heads[i]
+        if trims[i] + trims[k] > length + 1e-9:
+            worst = max((v, w), key=lambda x: x.r)
+            raise ShapeError(tr("Rádius {dim} se do tvaru nevejde.", dim=worst.dim), worst.dim)
+        if v.arc:
+            segments.append(arcs[i])
+            edges[v.arc] = Edge(arcs[i])
+        p = (v.y + uy * trims[i], v.z + uz * trims[i])
+        q = (w.y - uy * trims[k], w.z - uz * trims[k])
+        if trims[i] + trims[k] >= length - 1e-9:
+            q = p
+        line = Line(p, q, (uy, uz))
+        segments.append(line)
+        edges[v.edge] = Edge(line)
+    return BuiltShape(Region(Contour(tuple(segments))), edges, corners or {})
+
+
+def _need(condition: bool, dim: str, message: str) -> None:
+    if not condition:
+        raise ShapeError(message, dim)
+
+
+def _too_small(dim: str) -> str:
+    return tr("Rozměr {dim} je proti ostatním příliš malý.", dim=dim)
+
+
+def _toe(d: dict[str, float], *thicknesses: float) -> float:
+    limit = min(thicknesses)
+    r = d.get("r2", limit)
+    _need(r <= limit + 1e-12, "r2", tr("Rádius r2 nesmí být větší než tloušťka."))
+    return r
+
+
+def _rect(d):
+    y, z = d["b"] / 2, d["h"] / 2
+    return _outline([_V(-y, -z, "bottom"), _V(y, -z, "right"), _V(y, z, "top"), _V(-y, z, "left")],
+                    {"corner_bl": (-y, -z), "corner_br": (y, -z), "corner_tr": (y, z), "corner_tl": (-y, z)})
+
+
+def _round(r: float, bore: float) -> BuiltShape:
+    rim = Arc((0.0, 0.0), r, 0.0, 2 * math.pi)
+    edges, holes = {"rim": Edge(rim)}, ()
+    if bore > 0:
+        inner = Arc((0.0, 0.0), bore, 0.0, -2 * math.pi)
+        edges["bore"], holes = Edge(inner), (Contour((inner,)),)
+    return BuiltShape(Region(Contour((rim,)), holes), edges,
+                      {"right": (r, 0.0), "top": (0.0, r), "left": (-r, 0.0), "bottom": (0.0, -r)})
+
+
+def _circle(d):
+    return _round(d["d"] / 2, 0.0)
+
+
+def _tube(d):
+    _need(2 * d["t"] < d["d"], "t", tr("Tloušťka musí být menší než polovina průměru."))
+    return _round(d["d"] / 2, d["d"] / 2 - d["t"])
+
+
+def _ext_l(d):
+    h, b, tw, tf, r1 = d["h"], d["b"], d["tw"], d["tf"], d["r1"]
+    _need(b > tw, "b", _too_small("b"))
+    _need(h > tf, "h", _too_small("h"))
+    r2 = _toe(d, tw, tf)
+    return _outline([
+        _V(0, 0, "flange_out"), _V(b, 0, "flange_end"), _V(b, tf, "flange_in", "toe_h", r2, "r2"),
+        _V(tw, tf, "web_in", "fillet", r1, "r1"), _V(tw, h, "web_end", "toe_v", r2, "r2"),
+        _V(0, h, "web_out"),
+    ], {"heel": (0, 0), "tip_h": (b, 0), "tip_v": (0, h)})
+
+
+def _ext_t(d):
+    h, y, s, tf, r1 = d["h"], d["b"] / 2, d["tw"] / 2, d["tf"], d["r1"]
+    _need(y > s, "b", _too_small("b"))
+    _need(h > tf, "h", _too_small("h"))
+    r2 = _toe(d, tf)
+    r3 = d.get("r3", s)
+    _need(r3 <= s + 1e-12, "r3", tr("Rádius r3 nesmí být větší než polovina tloušťky stojiny."))
+    return _outline([
+        _V(-y, 0, "flange_out"), _V(y, 0, "flange_end_r"), _V(y, tf, "flange_in_r", "toe_r", r2, "r2"),
+        _V(s, tf, "web_r", "fillet_r", r1, "r1"), _V(s, h, "web_end", "tip_r", r3, "r3"),
+        _V(-s, h, "web_l", "tip_l", r3, "r3"), _V(-s, tf, "flange_in_l", "fillet_l", r1, "r1"),
+        _V(-y, tf, "flange_end_l", "toe_l", r2, "r2"),
+    ], {"base": (0, 0), "corner_l": (-y, 0), "corner_r": (y, 0), "stem_top": (0, h)})
+
+
+def _ext_u(d):
+    h, b, tw, tf, r1 = d["h"], d["b"], d["tw"], d["tf"], d["r1"]
+    _need(b > tw, "b", _too_small("b"))
+    _need(h > 2 * tf, "h", _too_small("h"))
+    r2 = _toe(d, tf)
+    return _outline([
+        _V(0, 0, "bottom_out"), _V(b, 0, "bottom_end"), _V(b, tf, "bottom_in", "toe_bottom", r2, "r2"),
+        _V(tw, tf, "web_in", "fillet_bottom", r1, "r1"), _V(tw, h - tf, "top_in", "fillet_top", r1, "r1"),
+        _V(b, h - tf, "top_end", "toe_top", r2, "r2"), _V(b, h, "top_out"), _V(0, h, "web_out"),
+    ], {"heel_bottom": (0, 0), "heel_top": (0, h), "tip_bottom": (b, 0), "tip_top": (b, h)})
+
+
+def _ext_z(d):
+    h, s, tf, r1 = d["h"] / 2, d["tw"] / 2, d["tf"], d["r1"]
+    right, left = d["b_bot"] - s, s - d["b_top"]
+    _need(right > s, "b_bot", _too_small("b_bot"))
+    _need(left < -s, "b_top", _too_small("b_top"))
+    _need(h > tf, "h", _too_small("h"))
+    r2 = _toe(d, tf)
+    return _outline([
+        _V(-s, -h, "bottom_out"), _V(right, -h, "bottom_end"),
+        _V(right, tf - h, "bottom_in", "toe_bottom", r2, "r2"),
+        _V(s, tf - h, "web_r", "fillet_bottom", r1, "r1"), _V(s, h, "top_out"), _V(left, h, "top_end"),
+        _V(left, h - tf, "top_in", "toe_top", r2, "r2"), _V(-s, h - tf, "web_l", "fillet_top", r1, "r1"),
+    ], {"heel_bottom": (-s, -h), "heel_top": (s, h), "tip_bottom": (right, -h), "tip_top": (left, h)})
+
+
+def _ext_i(d):
+    h, s, tb, tt, r1 = d["h"], d["tw"] / 2, d["tf_bot"], d["tf_top"], d["r1"]
+    yb, yt = d["b_bot"] / 2, d["b_top"] / 2
+    _need(yb > s, "b_bot", _too_small("b_bot"))
+    _need(yt > s, "b_top", _too_small("b_top"))
+    _need(h > tb + tt, "h", _too_small("h"))
+    r2 = _toe(d, tb, tt)
+    return _outline([
+        _V(-yb, 0, "bottom_out"), _V(yb, 0, "bottom_end_r"),
+        _V(yb, tb, "bottom_in_r", "toe_bottom_r", r2, "r2"), _V(s, tb, "web_r", "fillet_bottom_r", r1, "r1"),
+        _V(s, h - tt, "top_in_r", "fillet_top_r", r1, "r1"), _V(yt, h - tt, "top_end_r", "toe_top_r", r2, "r2"),
+        _V(yt, h, "top_out"), _V(-yt, h, "top_end_l"),
+        _V(-yt, h - tt, "top_in_l", "toe_top_l", r2, "r2"), _V(-s, h - tt, "web_l", "fillet_top_l", r1, "r1"),
+        _V(-s, tb, "bottom_in_l", "fillet_bottom_l", r1, "r1"),
+        _V(-yb, tb, "bottom_end_l", "toe_bottom_l", r2, "r2"),
+    ], {"base": (0, 0), "top": (0, h)})
+
+
+def _bent_l(d):
+    h, b, t, r = d["h"], d["b"], d["t"], d["r"]
+    _need(b > t, "b", _too_small("b"))
+    _need(h > t, "h", _too_small("h"))
+    return _outline([
+        _V(0, 0, "flange_out", "bend_out", r + t, "r"), _V(b, 0, "flange_end"), _V(b, t, "flange_in"),
+        _V(t, t, "web_in", "bend_in", r, "r"), _V(t, h, "web_end"), _V(0, h, "web_out"),
+    ], {"heel": (0, 0), "tip_h": (b, 0), "tip_v": (0, h)})
+
+
+def _bent_u(d):
+    h, bb, bt, t, r = d["h"], d["b_bot"], d["b_top"], d["t"], d["r"]
+    _need(bb > t, "b_bot", _too_small("b_bot"))
+    _need(bt > t, "b_top", _too_small("b_top"))
+    _need(h > 2 * t, "h", _too_small("h"))
+    return _outline([
+        _V(0, 0, "bottom_out", "bend_out_bottom", r + t, "r"), _V(bb, 0, "bottom_end"),
+        _V(bb, t, "bottom_in"), _V(t, t, "web_in", "bend_in_bottom", r, "r"),
+        _V(t, h - t, "top_in", "bend_in_top", r, "r"), _V(bt, h - t, "top_end"), _V(bt, h, "top_out"),
+        _V(0, h, "web_out", "bend_out_top", r + t, "r"),
+    ], {"heel_bottom": (0, 0), "heel_top": (0, h), "tip_bottom": (bb, 0), "tip_top": (bt, h)})
+
+
+def _bent_z(d):
+    h, s, t, r = d["h"] / 2, d["t"] / 2, d["t"], d["r"]
+    right, left = d["b_bot"] - s, s - d["b_top"]
+    _need(right > s, "b_bot", _too_small("b_bot"))
+    _need(left < -s, "b_top", _too_small("b_top"))
+    _need(h > t, "h", _too_small("h"))
+    return _outline([
+        _V(-s, -h, "bottom_out", "bend_out_bottom", r + t, "r"), _V(right, -h, "bottom_end"),
+        _V(right, t - h, "bottom_in"), _V(s, t - h, "web_r", "bend_in_bottom", r, "r"),
+        _V(s, h, "top_out", "bend_out_top", r + t, "r"), _V(left, h, "top_end"),
+        _V(left, h - t, "top_in"), _V(-s, h - t, "web_l", "bend_in_top", r, "r"),
+    ], {"heel_bottom": (-s, -h), "heel_top": (s, h), "tip_bottom": (right, -h), "tip_top": (left, h)})
+
+
+def _bent_hat(d):
+    h, w, t, r = d["h"], d["b_top"] / 2, d["t"], d["r"]
+    i = w - t
+    e = i + d["b_lip"]
+    _need(i > 0, "b_top", _too_small("b_top"))
+    _need(d["b_lip"] > t, "b_lip", _too_small("b_lip"))
+    _need(h > t, "h", _too_small("h"))
+    big = r + t
+    return _outline([
+        _V(i, 0, "lip_out_r", "lip_bend_out_r", big, "r"), _V(e, 0, "lip_end_r"), _V(e, t, "lip_in_r"),
+        _V(w, t, "web_out_r", "lip_bend_in_r", r, "r"), _V(w, h, "top_out", "top_bend_out_r", big, "r"),
+        _V(-w, h, "web_out_l", "top_bend_out_l", big, "r"), _V(-w, t, "lip_in_l", "lip_bend_in_l", r, "r"),
+        _V(-e, t, "lip_end_l"), _V(-e, 0, "lip_out_l"), _V(-i, 0, "web_in_l", "lip_bend_out_l", big, "r"),
+        _V(-i, h - t, "top_in", "top_bend_in_l", r, "r"), _V(i, h - t, "web_in_r", "top_bend_in_r", r, "r"),
+    ], {"base": (0, 0), "top": (0, h), "lip_tip_l": (-e, 0), "lip_tip_r": (e, 0)})
+
+
+_H, _B = "výška", "šířka"
+_TW, _TF, _T = "tloušťka stojiny", "tloušťka pásnice", "tloušťka"
+_R1 = DimDef("r1", "rádius v koutě", 3)
+_R2 = DimDef("r2", "zaoblení konců", None, "prázdné = tloušťka")
+_R = DimDef("r", "vnitřní rádius ohybu", 3)
+
+
+def _kinds() -> list[ShapeKind]:
+    basic, bent, ext = "Základní tvary", "Ohýbané profily", "Tažené profily"
+    return [
+        ShapeKind("rect", "Obdélník", basic, (DimDef("b", _B, 40), DimDef("h", _H, 3)), _rect),
+        ShapeKind("circle", "Kruh", basic, (DimDef("d", "průměr", 20),), _circle),
+        ShapeKind("tube", "Trubka", basic, (DimDef("d", "vnější průměr", 20), DimDef("t", _T, 2)), _tube),
+        ShapeKind("bent_l", "Ohýbaný L", bent,
+                  (DimDef("h", _H, 25), DimDef("b", _B, 25), DimDef("t", _T, 1.5), _R), _bent_l),
+        ShapeKind("bent_u", "Ohýbaný U", bent,
+                  (DimDef("h", _H, 40), DimDef("b_top", "šířka nahoře", 20), DimDef("b_bot", "šířka dole", 20),
+                   DimDef("t", _T, 1.5), _R), _bent_u),
+        ShapeKind("bent_z", "Ohýbaný Z", bent,
+                  (DimDef("h", _H, 40), DimDef("b_top", "šířka nahoře", 20), DimDef("b_bot", "šířka dole", 20),
+                   DimDef("t", _T, 1.5), _R), _bent_z),
+        ShapeKind("bent_hat", "Klobouk", bent,
+                  (DimDef("h", _H, 25), DimDef("b_top", "šířka vrchu", 30), DimDef("b_lip", "šířka lemu", 15),
+                   DimDef("t", _T, 1.5), _R), _bent_hat),
+        ShapeKind("ext_l", "Tažený L", ext,
+                  (DimDef("h", _H, 30), DimDef("b", _B, 30), DimDef("tw", _TW, 3), DimDef("tf", _TF, 3),
+                   _R1, _R2), _ext_l),
+        ShapeKind("ext_t", "Tažený T", ext,
+                  (DimDef("h", _H, 30), DimDef("b", _B, 40), DimDef("tw", _TW, 3), DimDef("tf", _TF, 3), _R1,
+                   _R2, DimDef("r3", "zaoblení stojiny", None, "prázdné = polovina tloušťky")), _ext_t),
+        ShapeKind("ext_u", "Tažený U", ext,
+                  (DimDef("h", _H, 40), DimDef("b", _B, 20), DimDef("tw", _TW, 3), DimDef("tf", _TF, 3),
+                   _R1, _R2), _ext_u),
+        ShapeKind("ext_z", "Tažený Z", ext,
+                  (DimDef("h", _H, 40), DimDef("b_top", "šířka nahoře", 20), DimDef("b_bot", "šířka dole", 20),
+                   DimDef("tw", _TW, 3), DimDef("tf", _TF, 3), _R1, _R2), _ext_z),
+        ShapeKind("ext_i", "Tažený I", ext,
+                  (DimDef("h", _H, 50), DimDef("b_top", "šířka nahoře", 40), DimDef("b_bot", "šířka dole", 40),
+                   DimDef("tw", _TW, 3), DimDef("tf_top", "tloušťka horní pásnice", 3),
+                   DimDef("tf_bot", "tloušťka dolní pásnice", 3), _R1, _R2), _ext_i),
+    ]
+
+
+SHAPES: dict[str, ShapeKind] = {k.key: k for k in _kinds()}
+
+
+def build_shape(kind: str, dims: Mapping[str, float]) -> BuiltShape:
+    if kind not in SHAPES:
+        raise ShapeError(tr("Neznámý tvar „{kind}“.", kind=kind))
+    values: dict[str, float] = {}
+    for d in SHAPES[kind].dims:
+        if d.key not in dims:
+            _need(d.default is None, d.key, tr("Chybí rozměr {dim}.", dim=d.key))
+            continue
+        value = float(dims[d.key])
+        if d.key.startswith("r"):
+            _need(value >= 0, d.key, tr("Rádius {dim} nesmí být záporný.", dim=d.key))
+        else:
+            _need(value > 0, d.key, tr("Rozměr {dim} musí být větší než nula.", dim=d.key))
+        values[d.key] = value
+    return SHAPES[kind].build(values)

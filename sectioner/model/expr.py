@@ -167,6 +167,6 @@ def is_plain_number(text: str) -> bool:
 
 
 def format_number(value: float) -> str:
-    """Zápis čísla do pole: nejvýš 6 desetinných míst, bez zbytečných nul."""
-    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    """Zápis čísla do pole: nejvýš 10 desetinných míst, bez zbytečných nul."""
+    text = f"{value:.10f}".rstrip("0").rstrip(".")
     return "0" if text in ("-0", "") else text
