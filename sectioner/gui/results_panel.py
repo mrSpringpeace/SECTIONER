@@ -231,6 +231,8 @@ class ResultsPanel(QWidget):
             text = {"gap": tr("mezera {size} mm", size=number(c.size, 3)),
                     "overlap": tr("překryv {size} mm²", size=number(c.size, 3)),
                     "point": tr("dotyk jen v bodě, díly nejsou spojené")}[c.kind]
+            if c.kind == "overlap" and (asm.summed(c.a) or asm.summed(c.b)):
+                text += ", " + tr("započítal se dvakrát")
             found.append((f"{names}: {text}", (part_of(c.a), part_of(c.b)), True))
         found += [(tr("{name}: v místě kotvy už není materiál", name=doc.label(pid)), (part_of(pid),), False)
                   for pid in asm.unsupported]

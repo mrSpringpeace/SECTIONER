@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from sectioner.calc.area import section_properties
-from sectioner.calc.torsion import _by_area, compute_torsion, torsion_solids
+from sectioner.calc.torsion import by_area, compute_torsion, torsion_solids
 from sectioner.io.sect import load_sect
 from sectioner.model.resolve import resolve
 
@@ -47,7 +47,7 @@ def test_skin_and_floor_against_bredt():
 def test_symmetric_tub_agrees_with_finite_elements():
     solids = torsion_solids(tub("p4"))
     t = compute_torsion(*solids)
-    fine, (cy, cz) = _by_area(solids[0][0].polygon)
+    fine, (cy, cz) = by_area(solids[0][0].polygon)
     assert t.midline and t.y_sc == pytest.approx(0, abs=0.01)
     assert t.IT_joined == pytest.approx(fine.J, rel=0.01)
     assert t.z_sc == pytest.approx(cz + fine.z_sc, abs=1) and abs(cy + fine.y_sc) < 1

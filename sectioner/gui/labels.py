@@ -29,6 +29,8 @@ def edge_label(name: str) -> str:
     if name in _WHOLE:
         return tr(_WHOLE[name])
     first, _, rest = name.partition("_")
+    if first[:1] == "w" and first[1:].isdigit():
+        return tr("stěna {n}", n=first[1:]) + (f" {_words(rest)}" if rest else "")
     if first[:1] == "e" and first[1:].isdigit():
         return tr("hrana {n}", n=first[1:]) + (f" {_words(rest)}" if rest else "")
     if first in _FIRST and rest:

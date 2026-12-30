@@ -10,24 +10,27 @@ from typing import Any
 from ..i18n import tr
 from ..model.document import (
     LINE,
+    NET,
     ArcSpec,
     Array,
     CustomPoint,
     Document,
     GeomRef,
+    Net,
     Node,
     Operation,
     Outline,
     Part,
     Piece,
     Placement,
+    Wall,
 )
 from ..model.expr import format_number
 from ..model.resolve import Resolved
 from .beamer import beamer_section
 from .files import write_text
 
-VERSION = 3          # 2 přidává řady, čáry s tloušťkou a elipsy, 3 spliny
+VERSION = 4          # 2 přidává řady, čáry s tloušťkou a elipsy, 3 spliny, 4 sítě stěn a čtyřhranné trubky
 
 
 class SectError(ValueError):
@@ -52,7 +55,9 @@ def _version(doc: Document) -> int:
         if p.array or p.kind in (LINE, "ellipse") or any(n.arc and n.arc.ell for n in nodes):
             oldest = max(oldest, 2)
         if any(n.arc and n.arc.bez for n in nodes):
-            oldest = 3
+            oldest = max(oldest, 3)
+        if p.kind in (NET, "box"):
+            oldest = 4
     return oldest
 
 
@@ -181,6 +186,17 @@ def _outline(r: _Reader | None) -> Outline | None:
     return Outline(loops, r.flag("closed", True))
 
 
+def _net(r: _Reader | None) -> Net | None:
+    if r is None:
+        return None
+    nodes = r.child("nodes")
+    walls = [Wall(w.text("id"), w.text("a"), w.text("b"), w.text("t"), w.text("off", "0"))
+             for w in r.readers("walls")]
+    if nodes is None or len({w.id for w in walls}) != len(walls):
+        raise r.wrong(f"{r.where}.walls")
+    return Net({name: nodes.pair(name) for name in nodes.data}, walls, r.flag("merged"))
+
+
 def _array(r: _Reader | None) -> Array | None:
     if r is None:
         return None
@@ -200,7 +216,7 @@ def _part(r: _Reader) -> Part:
                 {k: dims.text(k) for k in dims.data} if dims else {}, _placement(r.child("placement")),
                 [CustomPoint(p.text("name"), p.text("base", "centroid"), p.text("dy", "0"), p.text("dz", "0"))
                  for p in r.readers("points")], _outline(r.child("outline")), r.flag("free"),
-                r.choice("side", ("mid", "left", "right"), "mid"), _array(r.child("array")))
+                r.choice("side", ("mid", "left", "right"), "mid"), _array(r.child("array")), _net(r.child("net")))
 
 
 def _by_key(items: list[tuple[str, Any]], where: str) -> dict[str, Any]:

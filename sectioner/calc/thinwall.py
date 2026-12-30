@@ -29,7 +29,18 @@ STIFF = 1e4           # tuhost spojky proti nejtužší stěně
 AREA = 0.05           # největší rozdíl plochy střednicového modelu a skutečného tvaru
 
 Walls = Sequence[tuple[Segment, float]]
-Parts = dict[str, tuple[Walls, Polygon]]
+
+
+@dataclass(frozen=True)
+class Midline:
+    """Střednice jednoho dílu. ``joints`` říká, která čela stěn se stýkají (viz ``BuiltShape``)."""
+    walls: Walls
+    joints: tuple[tuple[int, int], ...] | None
+    polygon: Polygon
+    summed: bool = False
+
+
+Parts = dict[str, Midline]
 
 
 @dataclass(frozen=True)
@@ -145,7 +156,34 @@ def _links(a: _Strip, b: _Strip) -> list[tuple[float, float]]:
     return out
 
 
-def _network(strips: list[_Strip], links: list[tuple[int, float, int, float]]) -> ThinBody:
+def _between(a: list[_Strip], b: list[_Strip]) -> list[tuple[int, float, int, float]]:
+    """Spojky mezi stěnami dvou dílů, které na sebe doléhají."""
+    if len(a) == len(b) == 1:
+        return [(0, s, 0, r) for s, r in _links(a[0], b[0])]
+    thick = max(float(s.t.max()) for s in (*a, *b))
+    tree = shapely.STRtree([s.line for s in b])
+    left, right = tree.query([s.line for s in a], predicate="dwithin", distance=thick + JOIN)
+    return [(int(i), s, int(k), r) for i, k in zip(left, right, strict=True) for s, r in _links(a[i], b[k])]
+
+
+def _merge(body: ThinBody, joints: list[tuple[int, int]]) -> ThinBody:
+    """Spojí uzly, které leží na sobě; odsazená čela téhož uzlu drží tuhá spojka."""
+    if not joints:
+        return body
+    pairs = np.array(joints)
+    same = np.hypot(*(body.nodes[pairs[:, 0]] - body.nodes[pairs[:, 1]]).T) < 1e-6
+    size, on = len(body.nodes), pairs[same]
+    graph = coo_matrix((np.ones(len(on)), on.T), shape=(size, size))
+    count, label = connected_components(graph, directed=False)
+    nodes = np.empty((count, 2))
+    nodes[label] = body.nodes
+    links = np.concatenate((body.links, pairs[~same]))
+    return ThinBody(nodes, label[body.walls], body.t, label[links].reshape(-1, 2))
+
+
+def _network(strips: list[_Strip], links: list[tuple[int, float, int, float]],
+             joints: list[tuple[int, int]]) -> ThinBody:
+    """``joints`` jsou dvojice čel ve stejném uzlu, čelo je 2·i nebo 2·i + 1 pásu ``i``."""
     nodes, walls, t, first = [], [], [], 0
     grids: list[tuple[np.ndarray, int, bool]] = []
     for strip in strips:
@@ -166,30 +204,40 @@ def _network(strips: list[_Strip], links: list[tuple[int, float, int, float]]) -
         i = int(np.argmin(np.abs(grid - s)))
         return start + (0 if closed and i == len(grid) - 1 else i)
     pairs = np.array([(node(i, s), node(k, r)) for i, s, k, r in links], dtype=int).reshape(-1, 2)
-    return ThinBody(np.concatenate(nodes), np.concatenate(walls), np.concatenate(t), pairs)
+    ends = [(node(a // 2, strips[a // 2].s[-1] * (a % 2)), node(b // 2, strips[b // 2].s[-1] * (b % 2)))
+            for a, b in joints]
+    return _merge(ThinBody(np.concatenate(nodes), np.concatenate(walls), np.concatenate(t), pairs), ends)
 
 
 def thin_body(parts: Parts, shape: Polygon) -> ThinBody | None:
     """Střednicový model dílů, které dohromady tvoří těleso ``shape``; None, když ho nevystihne."""
-    strips = {name: _Strip(walls) for name, (walls, _) in parts.items() if walls}
-    if len(strips) < len(parts) or any((s.s[-1] / s.t.max()) < WALL for s in strips.values()):
-        return None
-    order = {name: i for i, name in enumerate(strips)}
+    strips: dict[str, list[_Strip]] = {}
+    joints: list[tuple[int, int]] = []
+    first: dict[str, int] = {}
+    for name, m in parts.items():
+        if not m.walls:
+            return None
+        rows = [m.walls] if m.joints is None else [(w,) for w in m.walls]
+        strips[name], first[name] = [_Strip(row) for row in rows], sum(map(len, strips.values()))
+        if sum(s.s[-1] for s in strips[name]) / max(s.t.max() for s in strips[name]) < WALL:
+            return None
+        joints += [(a + 2 * first[name], b + 2 * first[name]) for a, b in m.joints or ()]
     links = []
-    for c in find_contacts({name: polygon for name, (_, polygon) in parts.items()}):
+    for c in find_contacts({name: m.polygon for name, m in parts.items()}):
         if c.kind not in ("touch", "overlap"):
             continue
         a, b = strips[c.a], strips[c.b]
-        for s, r in _links(a, b):
-            a.cuts.append(s)
-            b.cuts.append(r)
-            links.append((order[c.a], s, order[c.b], r))
-    body = _network(list(strips.values()), links)
+        for i, s, k, r in _between(a, b):
+            a[i].cuts.append(s)
+            b[k].cuts.append(r)
+            links.append((first[c.a] + i, s, first[c.b] + k, r))
+    body = _network([s for row in strips.values() for s in row], links, joints)
     edges = np.concatenate((body.walls, body.links))
     graph = coo_matrix((np.ones(len(edges)), edges.T), shape=(len(body.nodes),) * 2)
     if connected_components(graph, directed=False)[0] > 1:
         return None
-    if abs(float((body.lengths * body.t).sum()) / shape.area - 1) > AREA:
+    summed = any(m.summed for m in parts.values())           # u součtu stěn se překryvy počítají schválně
+    if not summed and abs(float((body.lengths * body.t).sum()) / shape.area - 1) > AREA:
         return None
     return body
 

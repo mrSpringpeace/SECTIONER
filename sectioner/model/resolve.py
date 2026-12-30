@@ -9,14 +9,16 @@ from functools import cached_property, lru_cache
 import numpy as np
 import shapely
 from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
 
 from ..calc.area import Moments
 from ..geometry.curves import Chain, Edge, Frame, Pt, Region, Segment, Track, Transform
 from ..i18n import tr
 from .array import Spread, spread
 from .assembly import Assembly
-from .document import LINE, OUTLINE, Document, GeomRef, ModelError, Part, Placement, piece_id
+from .document import LINE, NET, OUTLINE, Document, GeomRef, ModelError, Part, Placement, piece_id
 from .expr import ExprError, evaluate, names_in
+from .net import build_net
 from .outline import build_line, build_outline
 from .shapes import BuiltShape, ShapeError, build_shape
 
@@ -35,12 +37,19 @@ class ResolvedPart:
     def region(self) -> Region:
         return self.shape.region.transformed(self.transform)
 
+    def _placed(self, geom: BaseGeometry) -> BaseGeometry:
+        tf = self.transform
+        matrix = np.array((tf.direction((1.0, 0.0)), tf.direction((0.0, 1.0))))
+        return shapely.transform(geom, lambda pts: pts @ matrix + (tf.dy, tf.dz))
+
     @cached_property
     def polygon(self) -> Polygon:
-        tf = self.transform
-        y, z = tf.direction((1.0, 0.0)), tf.direction((0.0, 1.0))
-        matrix = np.array((y, z))
-        return shapely.transform(self.shape.polygon, lambda pts: pts @ matrix + (tf.dy, tf.dz))
+        return self._placed(self.shape.polygon)  # type: ignore[return-value]
+
+    @cached_property
+    def body(self) -> BaseGeometry:
+        """Co se integruje: skutečný tvar, u sítě stěn jednotlivé stěny i s překryvy."""
+        return self._placed(self.shape.strips) if self.shape.summed else self.polygon
 
     @cached_property
     def moments(self) -> Moments:
@@ -156,6 +165,8 @@ def build_local(part: Part, values: dict[str, float]) -> tuple[BuiltShape, dict[
     elif part.kind == LINE:
         shape = build_line(part.outline, part.side, dict(dims).get("t"),
                            lambda text: _number(text, values, tr("uzel")))
+    elif part.kind == NET:
+        shape = build_net(part.net, lambda text: _number(text, values, tr("stěna")))
     else:
         shape = _cached_shape(part.kind, dims)
     if not shape.moments.A > MIN_THICKNESS / 2 * shape.region.perimeter:

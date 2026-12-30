@@ -365,13 +365,14 @@ def part_to_outline(doc: Document, resolved: Resolved, part_id: str) -> None:
     """Převede tvar daný rozměry na volný obrys, který jde upravovat po bodech. Nic se nepohne."""
     built = resolved.parts[part_id]
     loops: list[list[Node]] = []
-    drawn = doc.parts[part_id].outline
+    drawn, net = doc.parts[part_id].outline, doc.parts[part_id].net
     used = [n.id for loop in drawn.loops for n in loop] if drawn else []      # uzly čáry leží jinde než obrys
+    used += net.nodes if net else ()
     first = 1 + max((int(i[1:]) for i in used if i[1:].isdigit()), default=0)
     for contour in built.shape.region.contours:
         loops.append(as_nodes(contour, first + sum(map(len, loops))))
     doc.parts[part_id].kind = OUTLINE
-    doc.parts[part_id].dims = {}
+    doc.parts[part_id].dims, doc.parts[part_id].net = {}, None
     replace_outline(doc, resolved, part_id, Outline(loops))
     if doc.parts[part_id].placement.ref == "centroid":    # těžiště by se s každým uzlem posunulo
         doc.parts[part_id].placement = rebase(doc, resolve(doc), part_id, ref="origin")

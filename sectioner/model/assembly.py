@@ -74,10 +74,15 @@ class Assembly:
         return [c for c in self.contacts if c.kind != "touch"
                 and frozenset((part_of(c.a), part_of(c.b))) not in self.accepted]
 
+    def summed(self, item: str) -> bool:
+        """Síť stěn, jejíž plochy se jen sčítají; překryv s jiným dílem se tedy započítá dvakrát."""
+        return item in self.parts and self.parts[item].shape.summed
+
     @cached_property
     def clusters(self) -> list[list[str]]:
         """Tělesa, která se překrývají, patří k sobě, aby se plocha nezapočetla dvakrát."""
-        return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind == "overlap"])
+        return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind == "overlap"
+                                 and not (self.summed(c.a) or self.summed(c.b))])
 
     @cached_property
     def _touching(self) -> list[list[str]]:

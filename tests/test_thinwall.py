@@ -4,7 +4,7 @@ import pytest
 from builders import at, doc, line_part, on_edge, part
 
 from sectioner.calc.thinwall import solve_thin, thin_body
-from sectioner.calc.torsion import Solid, _by_area, compute_torsion, torsion_solids
+from sectioner.calc.torsion import Solid, by_area, compute_torsion, torsion_solids
 from sectioner.model.document import Operation
 from sectioner.model.resolve import resolve
 from sectioner.model.shapes import SHAPES, build_shape
@@ -31,13 +31,15 @@ def test_every_midline_has_the_area_of_its_shape():
         dims = {d.key: d.default for d in shape.dims if d.default is not None}
         if kind == "ellipse":
             dims["t"] = 2
+        if kind.startswith("ext_"):              # bez koutů a zaoblení, se kterými střednice nepočítá
+            dims |= {d.key: 0 for d in shape.dims if d.key.startswith("r")}
         built = build_shape(kind, dims)
         if built.walls:
             known.add(kind)
             assert sum(s.length * t for s, t in built.walls) == pytest.approx(built.moments.A, rel=1e-9), kind
             for (a, _), (b, _) in zip(built.walls, built.walls[1:], strict=False):
-                assert a.q == pytest.approx(b.p)
-    assert known == {"rect", "tube", "ellipse", "angle", "bent_l", "bent_u", "bent_z", "bent_hat"}
+                assert built.joints or a.q == pytest.approx(b.p)
+    assert known == set(SHAPES) - {"circle"}
     uneven = build_shape("angle", dict(h=40, b=30, t=2, tf=5))
     assert sum(s.length * t for s, t in uneven.walls) == pytest.approx(uneven.moments.A)
 
@@ -87,7 +89,7 @@ def test_channel_shear_centre():
 ], ids=["box", "two cells", "z web", "half circle floor", "hat on plate", "channel"])
 def test_midline_agrees_with_finite_elements(parts):
     r, s = thin(*parts)
-    b, (cy, cz) = _by_area(s.polygon)
+    b, (cy, cz) = by_area(s.polygon)
     size = max(s.polygon.bounds[2] - s.polygon.bounds[0], s.polygon.bounds[3] - s.polygon.bounds[1])
     assert r.J == pytest.approx(b.J, rel=0.04)
     assert (r.cy + r.y_sc, r.cz + r.z_sc) == pytest.approx((cy + b.y_sc, cz + b.z_sc), abs=0.01 * size)
@@ -101,9 +103,9 @@ def test_slender_section_takes_the_midline_and_a_stout_one_does_not():
     assert not compute_torsion(*torsion_solids(resolve(doc(part("a", "bent_l", h=30, b=20, t=2, r=3))))).midline
 
 
-def test_unknown_midline_or_removed_material_goes_by_area():
+def test_unknown_midline_or_removed_material_goesby_area():
     skin = line_part("a", "-200 0\narc 200 0 r 200", 1.2)
-    d = doc(skin, part("t", "ext_l", at(0, -199.4), h=25, b=25, tw=2, tf=2, r1=2, r2=1))
+    d = doc(skin, part("t", "circle", at(0, -200), d=6))
     assert solid(*d.parts.values()).parts is None
     d = doc(skin, part("h", "circle", at(0, -200), d=5))
     d.operations["o"] = Operation("o", "o", "difference", "a", ["h"])
@@ -125,7 +127,7 @@ def test_midline_steps_in_when_the_mesh_fails(monkeypatch):
 
     def broken(_polygon):
         raise torsion.TorsionError("síť")
-    monkeypatch.setattr(torsion, "_by_area", broken)
+    monkeypatch.setattr(torsion, "by_area", broken)
     s = solid(part("a", "bent_l", h=60, b=40, t=2, r=3))
     assert compute_torsion([s], [s]).midline
     assert compute_torsion([Solid(s.polygon)], [Solid(s.polygon)]).IT_joined is None

@@ -60,3 +60,11 @@ def drag_mouse(canvas, start, end, steps=3):
     for i in range(1, steps + 1):
         send(QEvent.Type.MouseMove, a + (b - a) * i / steps, Qt.MouseButton.NoButton, left)
     send(QEvent.Type.MouseButtonRelease, b, left, Qt.MouseButton.NoButton)
+
+
+def net_part(pid, nodes, walls, merged=False, **place):
+    """Síť stěn: uzly ``jméno: (y, z)``, stěny ``(a, b, t)`` nebo ``(a, b, t, off)``."""
+    from sectioner.model.document import Net, Wall
+    net = Net({k: (str(y), str(z)) for k, (y, z) in nodes.items()},
+              [Wall(f"w{i}", *map(str, w)) for i, w in enumerate(walls, 1)], merged)
+    return Part(pid, pid, "net", placement=Placement(ref="origin", **place), net=net)

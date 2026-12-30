@@ -22,7 +22,7 @@ from scipy.spatial import Delaunay, QhullError, cKDTree
 from shapely.geometry import Polygon
 
 from ..i18n import tr
-from .thinwall import Parts, solve_thin, thin_body
+from .thinwall import Midline, Parts, solve_thin, thin_body
 
 if TYPE_CHECKING:
     from ..model.resolve import Resolved
@@ -259,17 +259,17 @@ def _analyse(solid: Solid) -> tuple[BodyTorsion, tuple[float, float], bool]:
         if not all(map(math.isfinite, vars(r).values())) or r.J <= 0:
             raise TorsionError(tr("Soustava rovnic pro krut nemá spolehlivé řešení."))
         return BodyTorsion(r.J, r.Iw, r.y_sc, r.z_sc, r.Asy, r.Asz), (r.cy, r.cz), True
-    if thin and thin.is_slender:
+    if thin and (thin.is_slender or any(m.summed for m in solid.parts.values())):
         return from_midline()
     try:
-        return *_by_area(solid.polygon), False
+        return *by_area(solid.polygon), False
     except (*FAILURES, TorsionError):
         if thin is None:
             raise
         return from_midline()
 
 
-def _by_area(polygon: Polygon) -> tuple[BodyTorsion, tuple[float, float]]:
+def by_area(polygon: Polygon) -> tuple[BodyTorsion, tuple[float, float]]:
     """Výsledek se ukládá podle tvaru posunutého do těžiště, posun dílu ho tedy nezruší."""
     c = polygon.centroid
     local = shapely.set_precision(shapely.transform(polygon, lambda pts: pts - (c.x, c.y)), 1e-7)
@@ -321,7 +321,10 @@ def torsion_solids(resolved: Resolved) -> tuple[list[Solid], list[Solid]]:
         for names, bodies in groups:
             leaves = [i for n in names for i in asm.leaves(n)]
             known = len(bodies) == 1 and all(i and asm.parts[i].shape.walls for i in leaves)
-            parts = {i: (asm.parts[i].walls, asm.parts[i].polygon) for i in leaves} if known else None
+            # díl v operaci už se počítá jako skutečný tvar
+            parts = {i: Midline(asm.parts[i].walls, asm.parts[i].shape.joints, asm.parts[i].polygon,
+                                i in names and asm.summed(i))
+                     for i in leaves} if known else None
             out += [Solid(p, parts) for p in bodies]
         return out
     if resolved.errors:

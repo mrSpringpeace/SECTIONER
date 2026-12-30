@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from ..i18n import tr
 from ..io.text import TextError, format_outline, parse_outline
 from ..model.array import start_array
-from ..model.document import LINE, OUTLINE, CustomPoint, Document, GeomRef, Placement, piece_id, ref_to
+from ..model.document import LINE, NET, OUTLINE, CustomPoint, Document, GeomRef, Placement, piece_id, ref_to
 from ..model.edit import (
     all_dependents,
     delete_parameter,
@@ -66,6 +66,8 @@ def kind_label(kind: str) -> str:
         return tr("Volný tvar")
     if kind == LINE:
         return tr("Čára s tloušťkou")
+    if kind == NET:
+        return tr("Síť stěn")
     return tr(SHAPES[kind].label) if kind in SHAPES else kind
 
 
@@ -260,6 +262,8 @@ class PartCard(Card):
         self.array: ArrayBox | None = None
         if part.kind == LINE:
             self._line_rows()
+        if part.kind == NET:
+            self._net_rows()
         if part.outline is not None:
             self._outline_rows(part.kind == LINE)
         elif part.kind in SHAPES:
@@ -366,6 +370,16 @@ class PartCard(Card):
         self.closed.clicked.connect(self._set_closed)
         self._add_wide(self.closed)
 
+    def _net_rows(self) -> None:
+        self.net_size = QLabel(objectName="hint", wordWrap=True)
+        self._grid.addWidget(self.net_size, self._row, 0, 1, 3)
+        self._row += 1
+        self.merged = QCheckBox(tr("skutečné plochy"))
+        self.merged.setToolTip(tr("Překryvy stěn v uzlech se sjednotí. Bez zaškrtnutí je průřez součet stěn "
+                                  "délka × tloušťka, stejně jako v řešiči."))
+        self.merged.clicked.connect(self._set_merged)
+        self._add_wide(self.merged)
+
     def _outline_rows(self, line: bool) -> None:
         self.text = OutlineText()
         self.text.setMinimumHeight(110 if line else 150)
@@ -411,6 +425,12 @@ class PartCard(Card):
                 self._text_shown = text
                 self.text.setPlainText(text)
                 self._explain(None)
+        if part.net is not None:
+            thick = list(dict.fromkeys(w.t for w in part.net.walls))
+            shown = ", ".join(thick[:6]) + (" …" if len(thick) > 6 else "")
+            self.net_size.setText(tr("Stěn: {walls}, uzlů: {nodes}. Tloušťky: {t}", walls=len(part.net.walls),
+                                     nodes=len(part.net.nodes), t=shown))
+            self.merged.setChecked(part.net.merged)
         built = res.parts.get(self.part_id)
         if part.kind != OUTLINE:
             self.convert_button.setEnabled(built is not None)
@@ -578,6 +598,11 @@ class PartCard(Card):
         if not self.finish_editing() or self._change(
                 tr("Úprava obrysu"), lambda d: replace_outline(d, res, pid, outline)):
             self.closed.setChecked(self._part().outline.closed)
+
+    def _set_merged(self, on: bool) -> None:
+        pid = self.part_id
+        if self._change(tr("Skutečné plochy"), lambda d: setattr(d.parts[pid].net, "merged", on)):
+            self.merged.setChecked(self._part().net.merged)
 
     def start_array(self) -> None:
         pid, res = self.part_id, self.session.resolved

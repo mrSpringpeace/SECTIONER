@@ -7,6 +7,7 @@ from typing import Literal
 
 OUTLINE = "outline"   # druh dílu s volným obrysem
 LINE = "line"         # čára s tloušťkou
+NET = "net"           # síť stěn z řezu modelem
 
 
 class ModelError(ValueError):
@@ -74,6 +75,24 @@ class Outline:
 
 
 @dataclass
+class Wall:
+    """Stěna sítě z uzlu ``a`` do ``b``. ``off`` posouvá její střednici doleva od spojnice uzlů."""
+    id: str
+    a: str
+    b: str
+    t: str
+    off: str = "0"
+
+
+@dataclass
+class Net:
+    """Síť stěn. S ``merged`` se překryvy v uzlech sjednotí, jinak se plochy stěn sčítají."""
+    nodes: dict[str, tuple[str, str]] = field(default_factory=dict)
+    walls: list[Wall] = field(default_factory=list)
+    merged: bool = False
+
+
+@dataclass
 class Piece:
     """Výjimka jednoho kusu řady: posun po dráze, nebo vynechání."""
     shift: str = "0"
@@ -102,6 +121,7 @@ class Part:
     free: bool = False             # tažením se neukotví ani na něj nic jiného
     side: Literal["mid", "left", "right"] = "mid"    # kam od nakreslené čáry leží tloušťka
     array: Array | None = None
+    net: Net | None = None
 
 
 @dataclass
@@ -178,6 +198,10 @@ def map_part_expressions(part: Part, fn: Callable[[str], str]) -> None:
         a.count, a.pitch, a.end, a.direction = fn(a.count), fn(a.pitch), fn(a.end), fn(a.direction)
         for piece in a.pieces.values():
             piece.shift = fn(piece.shift)
+    if part.net:
+        part.net.nodes = {k: (fn(y), fn(z)) for k, (y, z) in part.net.nodes.items()}
+        for wall in part.net.walls:
+            wall.t, wall.off = fn(wall.t), fn(wall.off)
     for loop in part.outline.loops if part.outline else ():
         for node in loop:
             node.y, node.z = fn(node.y), fn(node.z)

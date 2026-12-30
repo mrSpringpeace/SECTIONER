@@ -245,6 +245,7 @@ def section_properties(resolved: Resolved, full: bool = True) -> SectionProperti
         geoms = [asm.items[n] for n in names]
         solid = geoms[0] if len(geoms) == 1 else shapely.union_all(geoms)
         exact = len(names) == 1 and names[0] in asm.parts
+        solid = asm.parts[names[0]].body if exact else solid
         total = total + (asm.parts[names[0]].moments if exact else polygon_moments(solid))
         solids.append(solid)
     c, (cy, cz) = total, total.centroid
@@ -253,10 +254,10 @@ def section_properties(resolved: Resolved, full: bool = True) -> SectionProperti
         """Vzdálenost krajního vlákna od těžiště ve směru ``d``."""
         far = -math.inf
         for name in asm.top:
-            if name in asm.parts:
+            if name in asm.parts and not asm.summed(name):
                 far = max(far, asm.parts[name].region.outer.support(d))
             else:
-                pts = shapely.get_coordinates(asm.items[name])
+                pts = shapely.get_coordinates(asm.parts[name].body if name in asm.parts else asm.items[name])
                 far = max(far, float((pts @ np.array(d)).max()))
         return far - cy * d[0] - cz * d[1]
 

@@ -6,13 +6,13 @@ hranu nezruší, jen ji zkrátí na nulu.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 
-from ..calc.area import Moments, region_moments
+from ..calc.area import Moments, polygon_moments, region_moments
 from ..geometry.boolean import to_polygon
 from ..geometry.curves import Arc, Chain, Contour, Edge, Ellipse, Line, Pt, Region, Segment
 from ..i18n import tr
@@ -42,10 +42,23 @@ class BuiltShape:
     paths: dict[str, Chain] = field(default_factory=dict)    # celé strany čáry
     curves: dict[str, Segment] = field(default_factory=dict)  # nakreslené úseky volného tvaru nebo čáry
     walls: tuple[tuple[Segment, float], ...] = ()    # střednice s tloušťkou; prázdné = není známá
+    # která čela stěn se stýkají: 2·i je začátek a 2·i + 1 konec stěny i; None = stěny navazují po řadě
+    joints: tuple[tuple[int, int], ...] | None = None
+    summed: bool = False                             # veličiny jsou součet stěn, ne sjednocený tvar
 
     @cached_property
     def moments(self) -> Moments:
-        return region_moments(self.region)
+        return polygon_moments(self.strips) if self.summed else region_moments(self.region)
+
+    @cached_property
+    def strips(self) -> MultiPolygon:
+        """Rovné stěny jako obdélníky, které se smějí překrývat."""
+        out = []
+        for s, t in self.walls:
+            (ty, tz), h = s.tangent, t / 2       # type: ignore[union-attr]
+            out.append(Polygon([(s.p[0] + tz * h, s.p[1] - ty * h), (s.q[0] + tz * h, s.q[1] - ty * h),
+                                (s.q[0] - tz * h, s.q[1] + ty * h), (s.p[0] - tz * h, s.p[1] + ty * h)]))
+        return MultiPolygon(out)
 
     @cached_property
     def polygon(self) -> Polygon:
@@ -138,6 +151,11 @@ def _midline(t: float, r: float, *points: Pt) -> tuple[tuple[Segment, float], ..
     return (*walls, (Line(start, points[-1]), t))
 
 
+def _straight(*rows: tuple[float, Sequence[Pt]]) -> tuple[tuple[Segment, float], ...]:
+    """Rovné stěny z lomených čar s tloušťkou."""
+    return tuple((Line(p, q), t) for t, points in rows for p, q in zip(points, points[1:], strict=False))
+
+
 def _need(condition: bool, dim: str, message: str) -> None:
     if not condition:
         raise ShapeError(message, dim)
@@ -182,6 +200,24 @@ def _tube(d):
     return _round(d["d"] / 2, d["d"] / 2 - d["t"])
 
 
+def _box(d):
+    y, z, t = d["b"] / 2, d["h"] / 2, d["t"]
+    tf = d.get("tf", t)
+    _need(y > t, "t", tr("Tloušťka musí být menší než polovina šířky."))
+    _need(z > tf, "tf" if "tf" in d else "t", tr("Tloušťka musí být menší než polovina výšky."))
+    shape = _outline([_V(-y, -z, "bottom"), _V(y, -z, "right"), _V(y, z, "top"), _V(-y, z, "left")],
+                     {"corner_bl": (-y, -z), "corner_br": (y, -z), "corner_tr": (y, z), "corner_tl": (-y, z)})
+    p, q = y - t, z - tf
+    names = ("bottom_in", "left_in", "top_in", "right_in")
+    points = ((p, -q), (-p, -q), (-p, q), (p, q))
+    inside = [Line(a, b) for a, b in zip(points, points[1:] + points[:1], strict=True)]
+    m, n = y - t / 2, z - tf / 2
+    low, high = [(-m, -n), (m, -n)], [(m, n), (-m, n)]
+    return replace(shape, region=Region(shape.region.outer, (Contour(tuple(inside)),)),
+                   edges=shape.edges | {k: Edge(s) for k, s in zip(names, inside, strict=True)},
+                   walls=_straight((tf, low), (t, [low[1], high[0]]), (tf, high), (t, [high[1], low[0]])))
+
+
 def _ellipse(d):
     y, z = d["b"] / 2, d["h"] / 2
     rim = Ellipse((0.0, 0.0), y, z, 0.0, 0.0, 2 * math.pi)
@@ -213,11 +249,13 @@ def _ext_l(d):
     _need(b > tw, "b", _too_small("b"))
     _need(h > tf, "h", _too_small("h"))
     r2 = _toe(d, tw, tf)
-    return _outline([
+    shape = _outline([
         _V(0, 0, "flange_out"), _V(b, 0, "flange_end"), _V(b, tf, "flange_in", "toe_h", r2, "r2"),
         _V(tw, tf, "web_in", "fillet", r1, "r1"), _V(tw, h, "web_end", "toe_v", r2, "r2"),
         _V(0, h, "web_out"),
     ], {"heel": (0, 0), "tip_h": (b, 0), "tip_v": (0, h)})
+    heel = (tw / 2, tf / 2)
+    return replace(shape, walls=_straight((tf, [(b, tf / 2), heel]), (tw, [heel, (tw / 2, h)])))
 
 
 def _ext_t(d):
@@ -227,12 +265,14 @@ def _ext_t(d):
     r2 = _toe(d, tf)
     r3 = d.get("r3", s)
     _need(r3 <= s + 1e-12, "r3", tr("Rádius r3 nesmí být větší než polovina tloušťky stojiny."))
-    return _outline([
+    shape = _outline([
         _V(-y, 0, "flange_out"), _V(y, 0, "flange_end_r"), _V(y, tf, "flange_in_r", "toe_r", r2, "r2"),
         _V(s, tf, "web_r", "fillet_r", r1, "r1"), _V(s, h, "web_end", "tip_r", r3, "r3"),
         _V(-s, h, "web_l", "tip_l", r3, "r3"), _V(-s, tf, "flange_in_l", "fillet_l", r1, "r1"),
         _V(-y, tf, "flange_end_l", "toe_l", r2, "r2"),
     ], {"base": (0, 0), "corner_l": (-y, 0), "corner_r": (y, 0), "stem_top": (0, h)})
+    walls = _straight((tf, [(-y, tf / 2), (0, tf / 2), (y, tf / 2)]), (2 * s, [(0, tf), (0, h)]))
+    return replace(shape, walls=walls, joints=((1, 2), (1, 4)))
 
 
 def _ext_u(d):
@@ -240,11 +280,13 @@ def _ext_u(d):
     _need(b > tw, "b", _too_small("b"))
     _need(h > 2 * tf, "h", _too_small("h"))
     r2 = _toe(d, tf)
-    return _outline([
+    shape = _outline([
         _V(0, 0, "bottom_out"), _V(b, 0, "bottom_end"), _V(b, tf, "bottom_in", "toe_bottom", r2, "r2"),
         _V(tw, tf, "web_in", "fillet_bottom", r1, "r1"), _V(tw, h - tf, "top_in", "fillet_top", r1, "r1"),
         _V(b, h - tf, "top_end", "toe_top", r2, "r2"), _V(b, h, "top_out"), _V(0, h, "web_out"),
     ], {"heel_bottom": (0, 0), "heel_top": (0, h), "tip_bottom": (b, 0), "tip_top": (b, h)})
+    low, high = (tw / 2, tf / 2), (tw / 2, h - tf / 2)
+    return replace(shape, walls=_straight((tf, [(b, low[1]), low]), (tw, [low, high]), (tf, [high, (b, high[1])])))
 
 
 def _ext_z(d):
@@ -254,12 +296,15 @@ def _ext_z(d):
     _need(left < -s, "b_top", _too_small("b_top"))
     _need(h > tf, "h", _too_small("h"))
     r2 = _toe(d, tf)
-    return _outline([
+    shape = _outline([
         _V(-s, -h, "bottom_out"), _V(right, -h, "bottom_end"),
         _V(right, tf - h, "bottom_in", "toe_bottom", r2, "r2"),
         _V(s, tf - h, "web_r", "fillet_bottom", r1, "r1"), _V(s, h, "top_out"), _V(left, h, "top_end"),
         _V(left, h - tf, "top_in", "toe_top", r2, "r2"), _V(-s, h - tf, "web_l", "fillet_top", r1, "r1"),
     ], {"heel_bottom": (-s, -h), "heel_top": (s, h), "tip_bottom": (right, -h), "tip_top": (left, h)})
+    low, high = (0.0, tf / 2 - h), (0.0, h - tf / 2)
+    return replace(shape, walls=_straight((tf, [(right, low[1]), low]), (2 * s, [low, high]),
+                                          (tf, [high, (left, high[1])])))
 
 
 def _ext_i(d):
@@ -269,7 +314,7 @@ def _ext_i(d):
     _need(yt > s, "b_top", _too_small("b_top"))
     _need(h > tb + tt, "h", _too_small("h"))
     r2 = _toe(d, tb, tt)
-    return _outline([
+    shape = _outline([
         _V(-yb, 0, "bottom_out"), _V(yb, 0, "bottom_end_r"),
         _V(yb, tb, "bottom_in_r", "toe_bottom_r", r2, "r2"), _V(s, tb, "web_r", "fillet_bottom_r", r1, "r1"),
         _V(s, h - tt, "top_in_r", "fillet_top_r", r1, "r1"), _V(yt, h - tt, "top_end_r", "toe_top_r", r2, "r2"),
@@ -278,6 +323,9 @@ def _ext_i(d):
         _V(-s, tb, "bottom_in_l", "fillet_bottom_l", r1, "r1"),
         _V(-yb, tb, "bottom_end_l", "toe_bottom_l", r2, "r2"),
     ], {"base": (0, 0), "top": (0, h)})
+    walls = _straight((tb, [(-yb, tb / 2), (0, tb / 2), (yb, tb / 2)]), (2 * s, [(0, tb), (0, h - tt)]),
+                      (tt, [(-yt, h - tt / 2), (0, h - tt / 2), (yt, h - tt / 2)]))
+    return replace(shape, walls=walls, joints=((1, 2), (1, 4), (5, 7), (7, 8)))
 
 
 def _bent_l(d):
@@ -353,6 +401,9 @@ def _kinds() -> list[ShapeKind]:
         ShapeKind("rect", "Obdélník", basic, (DimDef("b", _B, 40), DimDef("h", _H, 3)), _rect),
         ShapeKind("circle", "Kruh", basic, (DimDef("d", "průměr", 20),), _circle),
         ShapeKind("tube", "Trubka", basic, (DimDef("d", "vnější průměr", 20), DimDef("t", _T, 2)), _tube),
+        ShapeKind("box", "Čtyřhranná trubka", basic,
+                  (DimDef("b", _B, 40), DimDef("h", _H, 30), DimDef("t", "tloušťka svislých stěn", 2),
+                   DimDef("tf", "tloušťka vodorovných stěn", None, "prázdné = stejná")), _box),
         ShapeKind("ellipse", "Elipsa", basic,
                   (DimDef("b", _B, 40), DimDef("h", _H, 24), DimDef("t", _T, None, "prázdné = plná")), _ellipse),
         ShapeKind("angle", "Úhelník L", basic,
