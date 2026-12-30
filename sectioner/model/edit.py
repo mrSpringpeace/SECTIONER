@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from ..geometry.curves import Contour, Curved, Edge, Ellipse, Frame, Pt, Segment, Transform
 from ..i18n import tr
+from .array import explode, turned_direction
 from .document import (
     LINE,
     OUTLINE,
@@ -19,9 +20,11 @@ from .document import (
     Placement,
     map_expressions,
     map_part_expressions,
+    part_of,
+    piece_id,
 )
 from .expr import ExprError, evaluate, format_number, is_plain_number, is_valid_name, names_in, rename
-from .resolve import Resolved, anchor_frame, build_local, locate, part_order, resolve
+from .resolve import Resolved, anchor_frame, build_local, locate, part_order, place_pieces, resolve
 from .shapes import ShapeError
 
 
@@ -30,7 +33,7 @@ def _offsets(doc: Document, resolved: Resolved, p: Placement, goal: Pt,
     """Vzdálenosti, se kterými vztažný bod dílu padne do bodu ``goal``; ``near`` viz :meth:`Edge.project`."""
     if p.kind == "edge" and p.target:
         anchor_frame(doc, resolved, p, 0.0)   # ohlásí chybějící cíl
-        return resolved.parts[p.target.part].tracks[p.target.name].project(goal, p.datum, near)
+        return resolved.body(p.target).tracks[p.target.name].project(goal, p.datum, near)
     o = anchor_frame(doc, resolved, p, 0.0).origin
     return goal[0] - o[0], goal[1] - o[1]
 
@@ -83,6 +86,17 @@ def move_by(doc: Document, resolved: Resolved, part_id: str, dy: float, dz: floa
     return p
 
 
+def coordinate_of(doc: Document, resolved: Resolved, part_id: str, n: int) -> Placement:
+    """Poloha samostatného dílu v místě kusu ``n`` řady, ve stejné kotvě."""
+    p, body = doc.parts[part_id].placement, resolved.copies[piece_id(part_id, n)]
+    if p.kind == "edge":
+        found = resolved.spreads[part_id]
+        return replace(p, d1=format_number(evaluate(p.d1, resolved.values) + found.sign * found.offsets[n]))
+    o = anchor_frame(doc, resolved, p, 0.0).origin
+    y, z = body.points[p.ref]
+    return replace(p, d1=format_number(y - o[0]), d2=format_number(z - o[1]))
+
+
 def members(doc: Document, item: str) -> list[str]:
     """Díly pod operací i přes další operace, v pořadí; díl zastupuje sám sebe."""
     seen: dict[str, None] = {}
@@ -120,7 +134,9 @@ def _reach(doc: Document, now: Resolved, part_id: str, goal: Transform, points: 
 
 def move_rigid(doc: Document, resolved: Resolved, ids: Collection[str], tf: Transform, lead: str = "") -> None:
     """Pohne díly jako jedním tělesem. Kotvy zůstanou, díl ``lead`` už svou novou polohu má."""
-    now = replace(resolved, parts=dict(resolved.parts))      # polohy po pohybu, i dílů nesených celkem
+    # polohy po pohybu, i dílů nesených celkem
+    now = replace(resolved, parts=dict(resolved.parts), copies=dict(resolved.copies),
+                  spreads=dict(resolved.spreads))
     for pid in part_order(doc)[0]:
         built = resolved.parts.get(pid)
         if built is None:
@@ -129,6 +145,12 @@ def move_rigid(doc: Document, resolved: Resolved, ids: Collection[str], tf: Tran
             continue
         if pid in ids:
             goal = built.transform.then(tf)
+            part = doc.parts[pid]
+            if part.array and part.placement.kind == "edge" and part.placement.target.part not in ids:
+                raise ModelError(tr("Celkem nejde pohnout, řada „{name}“ v něm drží na dílu mimo něj.",
+                                    name=part.name))
+            if part.array:
+                part.array = turned_direction(part.array, tf)
             if pid != lead:
                 doc.parts[pid].placement = _reach(doc, now, pid, goal, built.local_points)
         elif doc.parts[pid].placement.kind != "origin":
@@ -136,6 +158,7 @@ def move_rigid(doc: Document, resolved: Resolved, ids: Collection[str], tf: Tran
         else:
             continue
         now.parts[pid] = replace(built, transform=goal)
+        place_pieces(doc, now, now.parts[pid])
 
 
 def dependents(doc: Document, part_id: str) -> list[str]:
@@ -161,7 +184,16 @@ def carrier(doc: Document, ids: Collection[str]) -> str | None:
 
 
 def _release(doc: Document, resolved: Resolved, part_id: str) -> None:
-    """Zruší kotvu dílu a nechá ho na místě."""
+    """Zruší kotvu dílu a nechá ho na místě. Řada bez své hrany se rozpadne na samostatné díly."""
+    if doc.parts[part_id].array and doc.parts[part_id].placement.kind == "edge" and part_id in resolved.parts:
+        parts, copies = dict(resolved.parts), resolved.copies
+        numbers = list(resolved.spreads[part_id].offsets)
+        first, *others = explode(doc, resolved, part_id)
+        for new, n in zip(others, numbers, strict=True):
+            parts[new] = replace(copies[piece_id(part_id, n)], id=new)
+        resolved = replace(resolved, parts=parts)
+        for new in others:
+            doc.parts[new].placement = rebase(doc, resolved, new, kind="origin")
     if part_id in resolved.parts:
         doc.parts[part_id].placement = rebase(doc, resolved, part_id, kind="origin")
     else:
@@ -175,7 +207,7 @@ def set_free(doc: Document, resolved: Resolved, item: str, on: bool) -> None:
     if not on:
         return
     inside = set(members(doc, item))
-    for pid, part in doc.parts.items():
+    for pid, part in list(doc.parts.items()):
         p = part.placement
         if p.kind != "origin" and p.target and (pid in inside) != (p.target.part in inside):
             _release(doc, resolved, pid)
@@ -278,20 +310,21 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
     if not built:
         return
     # nové hrany tohoto dílu, ale ostatní díly ještě na původních místech
-    mixed = replace(after, parts={**resolved.parts, part_id: after.parts[part_id]})
+    mixed = replace(after, parts={**resolved.parts, part_id: after.parts[part_id]}, spreads=resolved.spreads,
+                    copies={**resolved.copies, **{i: b for i, b in after.copies.items() if part_of(i) == part_id}})
     for pid in dependents(doc, part_id):
         p = doc.parts[pid].placement
         name = p.target.name
         if pid not in resolved.parts or (lasts(name) if p.kind == "edge" else survives(name)):
             continue
         heir = None
-        if p.kind == "edge":
+        if p.kind == "edge" and not doc.parts[pid].array:
             d1 = evaluate(p.d1, resolved.values)
             heir = _edge_under(mixed.parts[part_id].edges, built.tracks[name].frame(p.datum, d1))
         if heir:
-            doc.parts[pid].placement = rebase(doc, mixed, pid, target=GeomRef(part_id, heir))
+            doc.parts[pid].placement = rebase(doc, mixed, pid, target=GeomRef(part_id, heir, p.target.instance))
         else:
-            doc.parts[pid].placement = rebase(doc, mixed, pid, kind="origin")
+            _release(doc, replace(mixed, parts=dict(resolved.parts)), pid)
 
 
 def _as_nodes(contour: Contour, first: int) -> list[Node]:

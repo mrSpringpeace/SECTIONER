@@ -21,9 +21,11 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ..geometry.curves import Pt
+from ..model.array import nice_step
+from ..model.document import part_of, piece_id
 from ..model.resolve import ResolvedPart
 from ..model.shapes import BuiltShape
-from ..model.snapping import SnapOptions, nice_step
+from ..model.snapping import SnapOptions
 from . import theme
 from .session import Session
 
@@ -79,7 +81,7 @@ class Canvas(QWidget):
         self.update()
 
     def bounds(self) -> tuple[float, float, float, float] | None:
-        boxes = [p.polygon.bounds for p in self.session.resolved.parts.values()]
+        boxes = [p.polygon.bounds for p in self.session.resolved.bodies.values()]
         if not boxes:
             return None
         lows, highs = zip(*((b[:2], b[2:]) for b in boxes), strict=True)
@@ -113,10 +115,14 @@ class Canvas(QWidget):
     # ── co je pod kurzorem ──────────────────────────────────────────────────
 
     def part_at(self, p: Pt) -> str | None:
-        """Díl pod kurzorem. Z více překrytých dílů vyhraje nejmenší, jinak nejbližší hrana."""
+        found = self.item_at(p)
+        return found and part_of(found)
+
+    def item_at(self, p: Pt) -> str | None:
+        """Díl nebo kus řady pod kurzorem. Z více překrytých vyhraje nejmenší, jinak nejbližší hrana."""
         point = shapely.Point(p)
         inside, near = [], []
-        for pid, part in self.session.resolved.parts.items():
+        for pid, part in self.session.resolved.bodies.items():
             d = part.polygon.distance(point)
             if d == 0:
                 inside.append((part.polygon.area, pid))
@@ -128,7 +134,8 @@ class Canvas(QWidget):
     def snap_point(self, p: Pt, modifiers, skip: Collection[str] = ()) -> tuple[Pt, bool]:
         """Bod přichycený na díly nebo mřížku a zda jde o bod dílu."""
         o = self.snap_options(modifiers)
-        parts = [q for q in self.session.resolved.parts.values() if q.id not in skip] if o.targets else []
+        bodies = self.session.resolved.bodies.values() if o.targets else ()
+        parts = [q for q in bodies if part_of(q.id) not in skip]
         spots = [(math.dist(p, q), q) for part in parts for q in part.points.values()]
         best = min([*spots, (math.dist(p, (0.0, 0.0)), (0.0, 0.0))] if o.targets else [(math.inf, p)])
         if best[0] <= o.reach:
@@ -155,9 +162,9 @@ class Canvas(QWidget):
         from .outline_editor import NodeTool
         self.set_tool(NodeTool(self, part_id, self.message.emit))
 
-    def draw_outline(self, host: str | None = None) -> None:
+    def draw_outline(self, host: str | None = None, line: bool = False) -> None:
         from .outline_editor import DrawTool
-        self.set_tool(DrawTool(self, host, self.message.emit))
+        self.set_tool(DrawTool(self, host, self.message.emit, line))
 
     def _on_interrupted(self) -> None:
         self.tool.interrupt()
@@ -290,22 +297,26 @@ class Canvas(QWidget):
 
     def _paint_parts(self, painter: QPainter) -> None:
         res, asm = self.session.resolved, self.session.resolved.assembly
-        chosen, top = set(self.session.selection), set(asm.top)
+        chosen, top, bodies = set(self.session.selection), set(asm.top), res.bodies
         for item in asm.top:
-            on = item in chosen
+            on = part_of(item) in chosen
             fill = QColor(self.colors["chosen" if on else "part"])
             fill.setAlphaF(0.85)
             painter.setBrush(fill)
             painter.setPen(self.pen("chosen_line" if on else "part_line", 1.6 if on else 1.1))
-            painter.drawPath(self.part_path(res.parts[item]) if item in res.parts
+            painter.drawPath(self.part_path(bodies[item]) if item in bodies
                              else self.geometry_path(asm.items[item]))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        for pid, part in res.parts.items():
+        for pid, part in bodies.items():
             if pid not in top:
-                on = pid in chosen
+                on = part_of(pid) in chosen
                 painter.setPen(self.pen("chosen_line", 1.8) if on
                                else self.pen("ghost", 1, Qt.PenStyle.DashLine))
                 painter.drawPath(self.part_path(part))
+        piece = len(chosen) == 1 and res.copies.get(piece_id(*chosen, self.session.piece))
+        if piece:
+            painter.setPen(self.pen("snap", 2.2))
+            painter.drawPath(self.part_path(piece))
 
     def _paint_marks(self, painter: QPainter) -> None:
         p = self.session.properties
@@ -338,7 +349,7 @@ class Canvas(QWidget):
         painter.setPen(self.pen("warn", 2))
         asm = self.session.resolved.assembly
         spots = [c.where for c in asm.warnings]
-        spots += [self.session.resolved.parts[pid].points["centroid"] for pid in asm.unsupported]
+        spots += [asm.parts[pid].points["centroid"] for pid in asm.unsupported]
         for spot in spots:
             painter.drawEllipse(self.to_screen(spot), 11, 11)
 

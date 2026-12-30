@@ -6,10 +6,11 @@ from collections.abc import Collection
 from copy import deepcopy
 
 from ..i18n import tr
+from ..model.array import explode
 from ..model.document import Document, ModelError, map_part_expressions
 from ..model.edit import rebase
 from ..model.expr import names_in, rename
-from ..model.resolve import Resolved
+from ..model.resolve import Resolved, resolve
 from .sect import SectError, dumps, loads
 
 
@@ -33,6 +34,13 @@ def _used_parameters(doc: Document, parts: Collection[str]) -> dict[str, str]:
 
 def copy_parts(doc: Document, resolved: Resolved, ids: Collection[str]) -> str:
     chosen = [pid for pid in doc.parts if pid in set(ids) and pid in resolved.parts]
+    alone = [pid for pid in chosen if doc.parts[pid].array and doc.parts[pid].placement.kind == "edge"
+             and doc.parts[pid].placement.target.part not in chosen]
+    if alone:                                    # bez své hrany řada nedrží pohromadě, kopírují se kusy
+        doc = deepcopy(doc)
+        for pid in alone:
+            chosen += explode(doc, resolved, pid)[1:]
+        resolved = resolve(doc)
     out = Document(parameters=_used_parameters(doc, chosen))
     for pid in chosen:
         part = deepcopy(doc.parts[pid])

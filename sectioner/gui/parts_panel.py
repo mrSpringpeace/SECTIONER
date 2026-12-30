@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from ..io.text import TextError, format_outline, parse_outline
-from ..model.document import OUTLINE, CustomPoint, Document, GeomRef, Outline, Placement
+from ..model.array import start_array
+from ..model.document import LINE, OUTLINE, CustomPoint, Document, GeomRef, Placement, piece_id, ref_to
 from ..model.edit import (
     all_dependents,
     delete_parameter,
@@ -41,15 +42,18 @@ from ..model.edit import (
 )
 from ..model.expr import is_valid_name
 from ..model.shapes import SHAPES
+from .array_box import ArrayBox
 from .card import Card
 from .fields import CommitField, ExprField, mark_invalid
-from .labels import DATUMS, edge_label, point_label
+from .labels import DATUMS, edge_label, path_label, point_label
 from .operation_card import OPERATIONS, OperationCard, free_tip
 from .session import Session
 
+SIDES = {"mid": "na obě strany", "left": "vlevo od čáry", "right": "vpravo od čáry"}
+
 
 def source_texts() -> list[str]:
-    out = [*OPERATIONS.values()]
+    out = [*OPERATIONS.values(), *SIDES.values()]
     for kind in SHAPES.values():
         out += [kind.label, kind.group]
         for d in kind.dims:
@@ -60,6 +64,8 @@ def source_texts() -> list[str]:
 def kind_label(kind: str) -> str:
     if kind == OUTLINE:
         return tr("Volný tvar")
+    if kind == LINE:
+        return tr("Čára s tloušťkou")
     return tr(SHAPES[kind].label) if kind in SHAPES else kind
 
 
@@ -84,7 +90,9 @@ class PartsTree(QTreeWidget):
     def refresh(self) -> None:
         doc, errors = self.session.document, self.session.resolved.errors
         settled = self.session.history.document.parts          # vkládaný díl ještě není co upravovat
-        state = ([(p.id, p.name, p.kind, errors.get(p.id)) for p in doc.parts.values() if p.id in settled],
+        sizes = {i: len(s.offsets) + 1 for i, s in self.session.resolved.spreads.items()}
+        state = ([(p.id, p.name, p.kind, sizes.get(p.id), errors.get(p.id))
+                  for p in doc.parts.values() if p.id in settled],
                  [(o.id, o.name, o.kind, o.target, *o.tools, errors.get(o.id)) for o in doc.operations.values()])
         if state == self._shown:
             return
@@ -92,8 +100,8 @@ class PartsTree(QTreeWidget):
         with QSignalBlocker(self):
             self.clear()
             self.items = {}
-            for pid, name, kind, error in state[0]:
-                self._add(pid, name, kind_label(kind), error)
+            for pid, name, kind, size, error in state[0]:
+                self._add(pid, name, kind_label(kind) + (f" · {size}×" if size else ""), error)
             for oid, name, kind, *_, error in state[1]:
                 self._add(oid, name, tr(OPERATIONS[kind]), error)
             owned = {i: o for o in doc.operations.values() for i in (o.target, *o.tools)}
@@ -215,7 +223,7 @@ class PartCard(Card):
         chosen, doc = self.session.selection, self.session.document
         pid = chosen[0] if len(chosen) == 1 and chosen[0] in self.session.history.document.parts else None
         part = doc.parts.get(pid) if pid else None
-        shape = part and (pid, part.kind, part.placement.kind, [c.name for c in part.points])
+        shape = part and (pid, part.kind, part.placement.kind, [c.name for c in part.points], part.array is None)
         if shape != self._built or self._body is None:
             self._built, self.part_id = shape, pid
             self._rebuild(len(chosen))
@@ -249,8 +257,11 @@ class PartCard(Card):
             return
         part = self.session.document.parts[self.part_id]
         self._title(kind_label(part.kind))
-        if part.kind == OUTLINE:
-            self._outline_rows()
+        self.array: ArrayBox | None = None
+        if part.kind == LINE:
+            self._line_rows()
+        if part.outline is not None:
+            self._outline_rows(part.kind == LINE)
         elif part.kind in SHAPES:
             for d in SHAPES[part.kind].dims:
                 field = ExprField(lambda text, key=d.key: self._set_dim(key, text))
@@ -258,6 +269,15 @@ class PartCard(Card):
                 self.dims[d.key] = field
                 self._add(f"{tr(d.label)}  {d.key}", field)
         self._placement_rows(part.placement.kind)
+        if part.array:
+            self._title(tr("Řada"))
+            self.array = ArrayBox(self.session, self.part_id)
+            self._add_wide(self.array)
+        else:
+            self.array_button = QPushButton(tr("Rozmístit v řadě"))
+            self.array_button.setToolTip(tr("Stejné kusy vedle sebe, u dílu na hraně podél ní."))
+            self.array_button.clicked.connect(self.start_array)
+            self._add_wide(self.array_button)
         self._point_rows(part.points)
         if part.kind != OUTLINE:
             button = QPushButton(tr("Převést na volný tvar"))
@@ -279,7 +299,7 @@ class PartCard(Card):
             False, tr("Ukázat bod nebo hranu na plátně"), self._set_target))
         if kind != "origin":
             self.target = self._combo(lambda key: self._set_target(
-                GeomRef(self._placement().target.part, key[2:]), key.startswith("e:")))
+                replace(self._placement().target, name=key[2:]), key.startswith("e:")))
             self._add(tr("bod nebo hrana"), self.target)
         if kind == "edge":
             self.datum = self._combo(lambda name: self._rebase(datum=name))
@@ -333,11 +353,25 @@ class PartCard(Card):
         self._grid.addWidget(add, self._row, 0, 1, 3)
         self._row += 1
 
-    def _outline_rows(self) -> None:
+    def _line_rows(self) -> None:
+        field = ExprField(lambda text: self._set_dim("t", text))
+        self.dims["t"] = field
+        self._add(f"{tr('tloušťka')}  t", field)
+        self.side = self._combo(self._set_side)
+        for key, label in SIDES.items():
+            self.side.addItem(tr(label), key)
+        self.side.setToolTip(tr("Kde vůči nakreslené čáře leží materiál, při pohledu po směru kreslení."))
+        self._add(tr("materiál"), self.side)
+        self.closed = QCheckBox(tr("uzavřená"))
+        self.closed.clicked.connect(self._set_closed)
+        self._add_wide(self.closed)
+
+    def _outline_rows(self, line: bool) -> None:
         self.text = OutlineText()
-        self.text.setMinimumHeight(150)
-        self.text.setToolTip(tr("Jeden uzel na řádek: y z\narc y z r rádius – oblouk do uzlu\n"
-                                "arc y z via y z – oblouk přes bod\nhole – dál následuje díra"))
+        self.text.setMinimumHeight(110 if line else 150)
+        tip = tr("Jeden uzel na řádek: y z\narc y z r rádius – oblouk do uzlu\narc y z via y z – oblouk přes bod\n"
+                 "arc y z ell a b úhel – oblouk elipsy")
+        self.text.setToolTip(tip if line else tip + "\n" + tr("hole – dál následuje díra"))
         font = self.text.font()
         font.setFamilies(["Consolas", "monospace"])
         self.text.setFont(font)
@@ -368,8 +402,11 @@ class PartCard(Card):
         p, values = part.placement, res.values
         for key, field in self.dims.items():
             field.show_text(part.dims.get(key, ""), values)
-        if part.kind == OUTLINE:
-            text = format_outline(part.outline or Outline())
+        if part.kind == LINE:
+            self.side.setCurrentIndex(self.side.findData(part.side))
+            self.closed.setChecked(bool(part.outline and part.outline.closed))
+        if part.outline is not None:
+            text = format_outline(part.outline)
             if text != self._text_shown:
                 self._text_shown = text
                 self.text.setPlainText(text)
@@ -377,14 +414,22 @@ class PartCard(Card):
         built = res.parts.get(self.part_id)
         if part.kind != OUTLINE:
             self.convert_button.setEnabled(built is not None)
+        if self.array:
+            self.array.fill()
+        else:
+            self.array_button.setEnabled(built is not None)
         names = list(built.points) if built else [p.ref]
         self._options(self.ref, [(point_label(n), n) for n in names], p.ref)
         taboo = all_dependents(doc, self.part_id)
         hosts = [(tr("počátek souřadnic"), "")] + [(q.name, q.id) for q in doc.parts.values() if q.id not in taboo]
-        self._options(self.host, hosts, p.target.part if p.kind != "origin" and p.target else "")
+        now = self._host_item(p)
+        if "#" in now:                           # jeden kus řady jde ukázat jen na plátně
+            hosts.append((doc.label(now), now))
+        self._options(self.host, hosts, now)
         if p.kind != "origin":
-            host = res.parts.get(p.target.part)
+            host = res.body(p.target)
             options = [(tr("bod: {name}", name=point_label(n)), f"p:{n}") for n in host.points] if host else []
+            options += [(tr("hrana: {name}", name=path_label(n)), f"e:{n}") for n in host.paths] if host else []
             options += [(tr("hrana: {name}", name=edge_label(n)), f"e:{n}") for n in host.edges] if host else []
             self._options(self.target, options, f"{'e' if p.kind == 'edge' else 'p'}:{p.target.name}")
         if p.kind == "edge":
@@ -410,11 +455,16 @@ class PartCard(Card):
             self._fill_choices()
         return error
 
+    @staticmethod
+    def _host_item(p: Placement) -> str:
+        """Díl nebo kus řady, na kterém poloha visí; prázdné pro počátek."""
+        return piece_id(p.target.part, p.target.instance) if p.kind != "origin" and p.target else ""
+
     def _fill_choices(self) -> None:
         """Odmítnutá volba se v seznamu vrátí na platnou."""
         p = self._placement()
         self.ref.setCurrentIndex(self.ref.findData(p.ref))
-        self.host.setCurrentIndex(self.host.findData(p.target.part if p.kind != "origin" and p.target else ""))
+        self.host.setCurrentIndex(self.host.findData(self._host_item(p)))
         self.mirror.setChecked(p.mirror)
 
     def _set_dim(self, key: str, text: str) -> str | None:
@@ -452,8 +502,8 @@ class PartCard(Card):
     def _set_host(self, host: str) -> None:
         if not host:
             self._rebase(kind="origin")
-        elif self._placement().kind == "origin" or self._placement().target.part != host:
-            self._rebase(kind="point", target=GeomRef(host, "centroid"), relative_angle=False)
+        elif self._host_item(self._placement()) != host:
+            self._rebase(kind="point", target=ref_to(host, "centroid"), relative_angle=False)
 
     def _set_target(self, ref: GeomRef, is_edge: bool) -> None:
         if is_edge:
@@ -491,8 +541,8 @@ class PartCard(Card):
                 p = q.placement
                 if q.id == pid and p.ref == old:
                     p.ref = new
-                if p.kind == "point" and p.target == GeomRef(pid, old):
-                    p.target = GeomRef(pid, new)
+                if p.kind == "point" and (p.target.part, p.target.name) == (pid, old):
+                    p.target = replace(p.target, name=new)
         return self._change(tr("Vlastní bod"), fn)
 
     def delete_point(self, name: str) -> None:
@@ -509,7 +559,7 @@ class PartCard(Card):
                 p = q.placement
                 if q.id == pid and p.ref == name:
                     q.placement = moved(d, pid, ref="centroid")
-                elif p.kind == "point" and p.target == GeomRef(pid, name):
+                elif p.kind == "point" and (p.target.part, p.target.name) == (pid, name):
                     q.placement = moved(d, q.id, kind="origin")
             gone = next(c for c in d.parts[pid].points if c.name == name)
             for c in d.parts[pid].points:
@@ -517,6 +567,25 @@ class PartCard(Card):
                     c.base, c.dy, c.dz = gone.base, f"({gone.dy})+({c.dy})", f"({gone.dz})+({c.dz})"
             d.parts[pid].points.remove(gone)
         self._change(tr("Smazání"), fn)
+
+    def _set_side(self, side: str) -> None:
+        pid = self.part_id
+        if self._change(tr("Strana materiálu"), lambda d: setattr(d.parts[pid], "side", side)):
+            self.side.setCurrentIndex(self.side.findData(self._part().side))
+
+    def _set_closed(self, on: bool) -> None:
+        pid, res, outline = self.part_id, self.session.resolved, replace(self._part().outline, closed=on)
+        if not self.finish_editing() or self._change(
+                tr("Úprava obrysu"), lambda d: replace_outline(d, res, pid, outline)):
+            self.closed.setChecked(self._part().outline.closed)
+
+    def start_array(self) -> None:
+        pid, res = self.part_id, self.session.resolved
+        if pid in res.parts:
+            self._change(tr("Řada"), lambda d: start_array(d, res, pid))
+        if self.array:
+            self.array.fields["count"].edit.setFocus()
+            self.array.fields["count"].edit.selectAll()
 
     def convert(self) -> None:
         pid, res = self.part_id, self.session.resolved
@@ -535,7 +604,7 @@ class PartCard(Card):
 
     def finish_editing(self) -> bool:
         """Použije rozepsaný obrys; False znamená, že je v něm chyba."""
-        if self.part_id and self._part().kind == OUTLINE and self.text.toPlainText() != self._text_shown:
+        if self.part_id and self._part().outline is not None and self.text.toPlainText() != self._text_shown:
             return self.apply_text()
         return True
 
@@ -546,7 +615,7 @@ class PartCard(Card):
     def apply_text(self) -> bool:
         pid, res = self.part_id, self.session.resolved
         try:
-            outline = parse_outline(self.text.toPlainText(), self._part().outline)
+            outline = parse_outline(self.text.toPlainText(), self._part().outline, self._part().kind == LINE)
         except TextError as e:
             self._explain(str(e), e.line)
             return False

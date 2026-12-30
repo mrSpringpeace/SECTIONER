@@ -15,7 +15,7 @@ class ModelError(ValueError):
 
 @dataclass(frozen=True)
 class GeomRef:
-    """Odkaz na pojmenovanou hranu nebo bod dílu. ``instance`` je vyhrazené pro kus řady."""
+    """Odkaz na pojmenovanou hranu nebo bod dílu. ``instance`` je číslo kusu řady od 2."""
     part: str
     name: str
     instance: str | None = None
@@ -72,6 +72,23 @@ class Outline:
 
 
 @dataclass
+class Piece:
+    """Výjimka jednoho kusu řady: posun po dráze, nebo vynechání."""
+    shift: str = "0"
+    omit: bool = False
+
+
+@dataclass
+class Array:
+    """Řada. Prázdný počet znamená kolik se vejde, prázdná rozteč rovnoměrné rozdělení ke konci dráhy."""
+    count: str = ""
+    pitch: str = ""
+    end: str = "0"                 # odsazení posledního kusu od konce dráhy
+    direction: str = "0"           # směr řady bez dráhy [°]
+    pieces: dict[str, Piece] = field(default_factory=dict)
+
+
+@dataclass
 class Part:
     id: str
     name: str
@@ -82,6 +99,7 @@ class Part:
     outline: Outline | None = None
     free: bool = False             # tažením se neukotví ani na něj nic jiného
     side: Literal["mid", "left", "right"] = "mid"    # kam od nakreslené čáry leží tloušťka
+    array: Array | None = None
 
 
 @dataclass
@@ -117,9 +135,26 @@ class Document:
         return f"{base} {i}"
 
     def label(self, item: str) -> str:
-        """Jméno dílu nebo operace pro uživatele."""
-        found = self.parts.get(item) or self.operations.get(item)
-        return found.name if found else item
+        """Jméno dílu, kusu řady nebo operace pro uživatele."""
+        base, _, number = item.partition("#")
+        found = self.parts.get(base) or self.operations.get(base)
+        return (f"{found.name} #{number}" if number else found.name) if found else item
+
+
+def piece_id(part_id: str, n: int | str | None) -> str:
+    """Označení kusu řady v průřezu; první kus je sám díl."""
+    return f"{part_id}#{n}" if n else part_id
+
+
+def ref_to(item: str, name: str) -> GeomRef:
+    """Odkaz na bod nebo hranu dílu či kusu řady."""
+    part, _, number = item.partition("#")
+    return GeomRef(part, name, number or None)
+
+
+def part_of(item: str) -> str:
+    """Díl, kterému kus řady patří; ostatní označení se nemění."""
+    return item.partition("#")[0]
 
 
 def map_expressions(doc: Document, fn: Callable[[str], str]) -> None:
@@ -136,6 +171,11 @@ def map_part_expressions(part: Part, fn: Callable[[str], str]) -> None:
     p.d1, p.d2, p.angle = fn(p.d1), fn(p.d2), fn(p.angle)
     for c in part.points:
         c.dy, c.dz = fn(c.dy), fn(c.dz)
+    if part.array:
+        a = part.array
+        a.count, a.pitch, a.end, a.direction = fn(a.count), fn(a.pitch), fn(a.end), fn(a.direction)
+        for piece in a.pieces.values():
+            piece.shift = fn(piece.shift)
     for loop in part.outline.loops if part.outline else ():
         for node in loop:
             node.y, node.z = fn(node.y), fn(node.z)

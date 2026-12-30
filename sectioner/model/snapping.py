@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from ..geometry.curves import Curved, Edge, Line, Pt
-from .document import Document, GeomRef, Placement
+from .document import Document, GeomRef, Placement, part_of, ref_to
 from .edit import all_dependents, free_parts, move_by, rebase
 from .expr import format_number, is_plain_number
 from .resolve import Resolved
@@ -44,12 +44,6 @@ def _round(value: float, step: float) -> float:
     return round(value / step) * step if step > 0 else value
 
 
-def nice_step(minimum: float) -> float:
-    """Nejmenší krok z řady 1, 2, 5, 10 …, který není menší než ``minimum``."""
-    power = 10.0 ** math.floor(math.log10(minimum))
-    return next(k * power for k in (1, 2, 5, 10) if k * power >= minimum * (1 - 1e-9))
-
-
 def is_locked(p: Placement) -> bool:
     """Polohu danou výrazem tažení nemění ani nepřekotví."""
     return not all(map(is_plain_number, (p.d1, p.d2, p.angle)))
@@ -61,14 +55,14 @@ def _along(e: Edge) -> Pt:
 
 def _point_snap(doc: Document, res: Resolved, grab: Grab, goal: Pt, others: list[str],
                 reach: float) -> Snap | None:
-    best, found = reach, None
+    best, found, bodies = reach, None, res.bodies
     if math.dist(goal, (0.0, 0.0)) <= best:
         best, found = math.dist(goal, (0.0, 0.0)), (None, (0.0, 0.0))
     for pid in others:
-        for name, pt in res.parts[pid].points.items():
+        for name, pt in bodies[pid].points.items():
             d = math.dist(goal, pt)
             if d < best - 1e-9:
-                best, found = d, (GeomRef(pid, name), pt)
+                best, found = d, (ref_to(pid, name), pt)
     if found is None:
         return None
     ref, at = found
@@ -79,14 +73,14 @@ def _point_snap(doc: Document, res: Resolved, grab: Grab, goal: Pt, others: list
 
 def _edge_snap(doc: Document, res: Resolved, grab: Grab, goal: Pt, others: list[str],
                o: SnapOptions) -> Snap | None:
-    best, found = o.reach, None
+    best, found, bodies = o.reach, None, res.bodies
     for pid in others:
-        for name, e in res.parts[pid].edges.items():
+        for name, e in bodies[pid].edges.items():
             if e.length < 1e-9:
                 continue
             d1, d2 = e.project(goal, "mid")
             if abs(d2) < best and abs(d1) <= e.length / 2 + 1e-9:
-                best, found = abs(d2), (GeomRef(pid, name), e, d1)
+                best, found = abs(d2), (ref_to(pid, name), e, d1)
     if found is None:
         return None
     ref, e, d1 = found
@@ -141,13 +135,13 @@ def _dot(a: Pt, b: Pt) -> float:
 
 def _edge_to_edge(doc: Document, res: Resolved, grab: Grab, delta: Pt, others: list[str],
                   o: SnapOptions) -> Snap | None:
-    best, found = math.inf, None
+    best, found, bodies = math.inf, None, res.bodies
     for pid in others:
-        for host_name, host in res.parts[pid].edges.items():
+        for host_name, host in bodies[pid].edges.items():
             for name, mine in res.parts[grab.part].edges.items():
                 hit = _contact(mine, host, delta, o.reach)
                 if hit and abs(hit[0]) < best - 1e-9:
-                    best, found = abs(hit[0]), (GeomRef(pid, host_name), host, name, mine, hit)
+                    best, found = abs(hit[0]), (ref_to(pid, host_name), host, name, mine, hit)
     if found is None:
         return None
     ref, host, name, mine, (_, d1, turn) = found
@@ -176,16 +170,33 @@ def _slide(doc: Document, res: Resolved, grab: Grab, delta: Pt, o: SnapOptions) 
     return p
 
 
+def _slide_array(doc: Document, res: Resolved, grab: Grab, pos: Pt, o: SnapOptions) -> Placement | None:
+    """Posun řady po její dráze o tolik, o kolik se podél ní pohnul kurzor; None po zřetelném odtržení."""
+    p = replace(doc.parts[grab.part].placement)
+    track = res.body(p.target).tracks[p.target.name]
+    was = track.project(grab.start, p.datum)
+    now = track.project(pos, p.datum, was[0])
+    if abs(now[1] - was[1]) > o.reach:
+        return None
+    if is_plain_number(p.d1):
+        p.d1 = format_number(_round(float(p.d1.replace(",", ".")) + now[0] - was[0], o.tidy))
+    return p
+
+
 def drag(doc: Document, res: Resolved, grab: Grab, pos: Pt, o: SnapOptions,
          moving: Collection[str] = ()) -> tuple[Placement, Snap | None]:
     """Nová poloha taženého dílu. ``moving`` jsou díly, které se pohybují s ním."""
     delta = (pos[0] - grab.start[0], pos[1] - grab.start[1])
     old = doc.parts[grab.part].placement
     free = free_parts(doc)
+    if doc.parts[grab.part].array and old.kind == "edge" and not moving:
+        slid = _slide_array(doc, res, grab, pos, o)
+        if slid:
+            return slid, None
     if not is_locked(old) and o.targets and grab.part not in free:
         # na tom, co se táhne spolu nebo na dílu závisí, kotvit nejde; volný díl se neúčastní
         taboo = free.union(moving, *(all_dependents(doc, i) for i in {grab.part, *moving}))
-        others = [pid for pid in res.parts if pid not in taboo]
+        others = [i for i in res.bodies if part_of(i) not in taboo]
         if grab.point:
             at = res.parts[grab.part].points[grab.point]
             goal = (at[0] + delta[0], at[1] + delta[1])

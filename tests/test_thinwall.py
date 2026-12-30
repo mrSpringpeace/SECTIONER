@@ -126,6 +126,6 @@ def test_midline_steps_in_when_the_mesh_fails(monkeypatch):
     def broken(_polygon):
         raise torsion.TorsionError("síť")
     monkeypatch.setattr(torsion, "_by_area", broken)
-    s = solid(part("a", "bent_l", h=30, b=20, t=2, r=3))
+    s = solid(part("a", "bent_l", h=60, b=40, t=2, r=3))
     assert compute_torsion([s], [s]).midline
     assert compute_torsion([Solid(s.polygon)], [Solid(s.polygon)]).IT_joined is None

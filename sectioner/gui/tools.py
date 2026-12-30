@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from ..geometry.curves import Pt, Transform
 from ..i18n import tr
-from ..model.document import Document, GeomRef, Placement
+from ..model.document import Document, GeomRef, Placement, part_of, piece_id, ref_to
 from ..model.edit import (
     all_dependents,
     carrier,
@@ -204,13 +204,25 @@ class SelectTool(Tool):
         inside = any(i != whole and asm.outer(i) == whole for i in self.session.selection)
         return hit if inside or whole in self.session.resolved.errors else whole
 
+    def _hit(self, world: Pt) -> tuple[str | None, int]:
+        """Díl pod kurzorem a u řady číslo jeho kusu."""
+        item = self.canvas.item_at(world)
+        number = item.partition("#")[2] if item else ""
+        return item and part_of(item), int(number or 0)
+
+    def _choose(self, hit: str, piece: int) -> None:
+        item = self._object_at(hit)
+        self.session.select([item], piece if item == hit else 0)
+
     def _press_menu(self, world: Pt) -> None:
         self._menu = True
-        hit = self.canvas.part_at(world)
+        hit, piece = self._hit(world)
         if hit is None:
             self.session.select([])
         elif hit not in self.session.selected_parts:
-            self.session.select([self._object_at(hit)])
+            self._choose(hit, piece)
+        elif self.session.selection == [hit]:
+            self.session.select([hit], piece)
 
     def press(self, e: QMouseEvent) -> None:
         if self._entry:
@@ -228,7 +240,7 @@ class SelectTool(Tool):
         if point:
             self._grab = Grab(self.session.selection[0], world, point)
             return
-        hit = self.canvas.part_at(world)
+        hit, piece = self._hit(world)
         if hit is None:
             self._band = q
             if not toggle:
@@ -240,7 +252,9 @@ class SelectTool(Tool):
             self.session.select([i for i in chosen if i != item] if item in chosen else [*chosen, item])
             return
         if hit not in self.session.selected_parts:
-            self.session.select([self._object_at(hit)])
+            self._choose(hit, piece)
+        elif chosen == [hit]:
+            self.session.select([hit], piece)
         self._grab = Grab(hit, world)
 
     def move(self, e: QMouseEvent) -> None:
@@ -365,10 +379,12 @@ class SelectTool(Tool):
             return
         (y0, z0), (y1, z1) = self.canvas.to_world(self._band), self.canvas.to_world(e.position())
         y0, y1, z0, z1 = min(y0, y1), max(y0, y1), min(z0, z1), max(z0, z1)
-        covered = {pid for pid, p in self.session.resolved.parts.items()
-                   if y0 <= p.polygon.bounds[0] and p.polygon.bounds[2] <= y1
-                   and z0 <= p.polygon.bounds[1] and p.polygon.bounds[3] <= z1}
-        found = [i for i in self.session.resolved.assembly.top
+        res = self.session.resolved
+        beyond = {part_of(i) for i, p in res.bodies.items()
+                  if not (y0 <= p.polygon.bounds[0] and p.polygon.bounds[2] <= y1
+                          and z0 <= p.polygon.bounds[1] and p.polygon.bounds[3] <= z1)}
+        covered = res.parts.keys() - beyond              # z řady musí být uvnitř všechny kusy
+        found = [i for i in dict.fromkeys(map(part_of, res.assembly.top))
                  if covered.issuperset(members(self.session.document, i))]
         keep = self.session.selection if e.modifiers() & Qt.KeyboardModifier.ControlModifier else []
         self.session.select([*keep, *found])
@@ -552,18 +568,19 @@ class SelectTool(Tool):
         text = f"{tr('podél')} {d1}   {tr('ven')} {d2}" if p.kind == "edge" else f"y {d1}   z {d2}"
         if snap and snap.target:
             label = edge_label if p.kind == "edge" else point_label
-            text = f"{self.session.document.label(snap.target.part)}: {label(snap.target.name)}   {text}"
+            host = self.session.document.label(piece_id(snap.target.part, snap.target.instance))
+            text = f"{host}: {label(snap.target.name)}   {text}"
         elif self._members:
             text = f"{self.session.document.label(self._grab.part)}: {text}"
         canvas.paint_label(painter, self._pos, text)
 
 
 def paint_edge(canvas, painter: QPainter, ref: GeomRef) -> None:
-    part = canvas.session.resolved.parts.get(ref.part)
-    if part is None or ref.name not in part.edges:
+    part = canvas.session.resolved.body(ref)
+    track = part and part.tracks.get(ref.name)
+    if track is None:
         return
-    seg = part.edges[ref.name].seg
-    pts = [canvas.to_screen(p) for p in seg.flatten(0.2 / canvas.scale)]
+    pts = [canvas.to_screen(p) for p in track.flatten(0.2 / canvas.scale)]
     painter.setPen(canvas.pen("snap", 3))
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawPolyline(pts)
@@ -669,19 +686,20 @@ class PickTool(Tool):
             self._parts = members(self.session.document, part)
         else:
             taboo = all_dependents(self.session.document, part)
-            self._parts = [i for i in self.session.resolved.parts if i not in taboo]
+            self._parts = [i for i in self.session.resolved.bodies if part_of(i) not in taboo]
         self._found: tuple[GeomRef, bool] | None = None
         self._pos = QPointF()
 
     def model_changed(self) -> None:
         if self.session.selection != [self._for]:
             self.canvas.set_tool()
-        elif self._found and self._found[0].part not in self.session.resolved.parts:
+        elif self._found and self.session.resolved.body(self._found[0]) is None:
             self._found = None
 
     def _candidates(self):
+        bodies = self.session.resolved.bodies
         for pid in self._parts:
-            part = self.session.resolved.parts.get(pid)
+            part = bodies.get(pid)
             if part:
                 yield pid, part
 
@@ -692,7 +710,7 @@ class PickTool(Tool):
                 d = (self.canvas.to_screen(p) - q)
                 size = math.hypot(d.x(), d.y())
                 if size < best:
-                    best, found = size, (GeomRef(pid, name), False)
+                    best, found = size, (ref_to(pid, name), False)
         if found or self._own:
             return found
         world = self.canvas.to_world(q)
@@ -700,7 +718,7 @@ class PickTool(Tool):
             for name, edge in part.edges.items():
                 d1, d2 = edge.project(world, "mid")
                 if edge.length > 1e-9 and abs(d1) <= edge.length / 2 and abs(d2) * self.canvas.scale < best:
-                    best, found = abs(d2) * self.canvas.scale, (GeomRef(pid, name), True)
+                    best, found = abs(d2) * self.canvas.scale, (ref_to(pid, name), True)
         return found
 
     def move(self, e: QMouseEvent) -> None:
@@ -732,9 +750,9 @@ class PickTool(Tool):
             if is_edge:
                 paint_edge(self.canvas, painter, ref)
             else:
-                part = self.session.resolved.parts[ref.part]
+                part = self.session.resolved.body(ref)
                 self.canvas.paint_handle(painter, part.points[ref.name], active=True)
-            name = "" if ref.part == self._for else f"{self.session.document.label(ref.part)}: "
-            self.canvas.paint_label(painter, self._pos, name + label)
+            host = self.session.document.label(piece_id(ref.part, ref.instance))
+            self.canvas.paint_label(painter, self._pos, label if ref.part == self._for else f"{host}: {label}")
 
 

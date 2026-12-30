@@ -12,8 +12,9 @@ _WORDS = {
 }
 _WHOLE = {
     "top": "horní hrana", "bottom": "dolní hrana", "left": "levá hrana", "right": "pravá hrana",
-    "rim": "obvod", "bore": "otvor",
+    "rim": "obvod", "bore": "otvor", "start": "čelo na začátku", "end": "čelo na konci",
 }
+_SIDES = {"left": "celá levá strana", "right": "celá pravá strana"}
 _FIRST = {"top": "horní pásnice", "bottom": "dolní pásnice"}
 _WHERE = {"a": "začátek", "mid": "střed", "b": "konec", "center": "střed oblouku"}
 _POINTS = {"centroid": "těžiště", "origin": "počátek dílu"}
@@ -27,12 +28,17 @@ def _words(name: str) -> str:
 def edge_label(name: str) -> str:
     if name in _WHOLE:
         return tr(_WHOLE[name])
-    if name[:1] == "e" and name[1:].isdigit():
-        return tr("hrana {n}", n=name[1:])
     first, _, rest = name.partition("_")
+    if first[:1] == "e" and first[1:].isdigit():
+        return tr("hrana {n}", n=first[1:]) + (f" {_words(rest)}" if rest else "")
     if first in _FIRST and rest:
         return f"{tr(_FIRST[first])} {_words(rest)}"
     return _words(name)
+
+
+def path_label(name: str) -> str:
+    """Strana čáry jako jedna dráha přes všechny její hrany."""
+    return tr(_SIDES[name]) if name in _SIDES else edge_label(name)
 
 
 def point_label(name: str) -> str:
@@ -48,5 +54,5 @@ def point_label(name: str) -> str:
 
 def source_texts() -> list[str]:
     """Texty, které se překládají přes proměnnou; hlídá je test překladu."""
-    tables = (_WORDS, _WHOLE, _FIRST, _WHERE, _POINTS, DATUMS)
+    tables = (_WORDS, _WHOLE, _SIDES, _FIRST, _WHERE, _POINTS, DATUMS)
     return [text for table in tables for text in table.values()]

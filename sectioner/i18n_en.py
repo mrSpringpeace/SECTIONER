@@ -31,10 +31,6 @@ EN: dict[str, str] = {
     "Je prázdný nebo má chybu v zadání.": "It is empty or its definition has an error.",
     "Je v něm otevřený průřez, vyberte jiné jméno.": "It holds the open section, choose another name.",
     "Je to záměr": "Intended",
-    "Jeden uzel na řádek: y z\narc y z r rádius – oblouk do uzlu\narc y z via y z – oblouk přes bod\n"
-    "hole – dál následuje díra":
-        "One node per line: y z\narc y z r radius – arc to the node\narc y z via y z – arc through a point\n"
-        "hole – a hole follows",
     "Jméno bodu nesmí být prázdné ani obsahovat tečku.": "A point name must not be empty or contain a dot.",
     "K vlastní ose": "About a custom axis",
     "Katalog profilů": "Profile catalogue",
@@ -392,4 +388,70 @@ EN: dict[str, str] = {
     "Čára s tloušťkou nemůže mít díru.": "A line with thickness cannot have a hole.",
     "čára potřebuje aspoň dva uzly.": "a line needs at least two nodes.",
     "do prvního uzlu otevřené čáry nemůže vést oblouk.": "no arc can lead into the first node of an open line.",
+    "Celkem nejde pohnout, řada „{name}“ v něm drží na dílu mimo něj.":
+        "The group cannot move: array “{name}” in it is held by a part outside it.",
+    "Jeden uzel na řádek: y z\narc y z r rádius – oblouk do uzlu\narc y z via y z – oblouk přes bod\narc "
+    "y z ell a b úhel – oblouk elipsy":
+        "One node per line: y z\narc y z r radius – arc to the node\narc y z via y z – arc through a point\n"
+        "arc y z ell a b angle – arc of an ellipse",
+    "hole – dál následuje díra": "hole – a hole follows",
+    "Kde vůči nakreslené čáře leží materiál, při pohledu po směru kreslení.":
+        "Where the material lies relative to the drawn line, looking in the drawing direction.",
+    "Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · Enter čáru "
+    "ukončí · klik na první uzel ji uzavře · Backspace vrátí uzel · Esc zruší":
+        "Click adds a node · A arc · a number enters the offset from the last node · Shift keeps direction · "
+        "Enter ends the line · click the first node to close it · Backspace removes a node · Esc cancels",
+    "Kreslit čáru s tloušťkou": "Draw line with thickness",
+    "Kus {n} v řadě není.": "Piece {n} is not in the array.",
+    "Kus {n} řady „{name}“, na kterém kotví, v řadě není.":
+        "Piece {n} of array “{name}” it is anchored to is not in the array.",
+    "Kus řady": "Array piece",
+    "Kus, od kterého operace „{name}“ odebírá, nejde osamostatnit.":
+        "A piece that operation “{name}” cuts from cannot be detached.",
+    "Osamostatnit kus": "Detach piece",
+    "Osamostatnění kusu": "Detach piece",
+    "Počet kusů musí být celé číslo od 1 do {most}.":
+        "The number of pieces must be a whole number from 1 to {most}.",
+    "První kus určuje polohu celé řady.": "The first piece sets the position of the whole array.",
+    "Rozmístit v řadě": "Make array",
+    "Rozpad řady": "Break up array",
+    "Rozpadnout řadu": "Break up array",
+    "Rozteč musí být větší než nula.": "The pitch must be greater than zero.",
+    "Stejné kusy vedle sebe, u dílu na hraně podél ní.":
+        "Equal pieces side by side; for a part on an edge, along the edge.",
+    "Strana materiálu": "Material side",
+    "Tenkostěnný průřez se počítá po střednicích stěn, bez materiálu v koutech.":
+        "A thin-walled section is computed along wall midlines, without the material in fillets.",
+    "Vynechat kus": "Omit piece",
+    "Z kusu udělá samostatný díl na stejném místě.": "Turns the piece into a separate part in the same place.",
+    "celá levá strana": "whole left side",
+    "celá pravá strana": "whole right side",
+    "kolik se vejde": "as many as fit",
+    "kus": "piece",
+    "materiál": "material",
+    "na obě strany": "both sides",
+    "odsazení konce": "end offset",
+    "posun kusu": "piece shift",
+    "počet kusů": "number of pieces",
+    "rovnoměrně": "even",
+    "rozteč": "pitch",
+    "směr °": "direction °",
+    "směr řady": "array direction",
+    "střednicový výpočet": "midline method",
+    "uzavřená": "closed",
+    "vlevo od čáry": "left of the line",
+    "vpravo od čáry": "right of the line",
+    "vynechat kus": "omit piece",
+    "{name}: na dráhu se nevešlo kusů: {n}": "{name}: pieces that did not fit on the path: {n}",
+    "{n} – posunutý": "{n} – shifted",
+    "{n} – vynechaný": "{n} – omitted",
+    "Čára": "Line",
+    "Čára s tloušťkou": "Line with thickness",
+    "čelo na konci": "end face",
+    "čelo na začátku": "start face",
+    "Řada": "Array",
+    "Řada mimo hranu potřebuje počet i rozteč.":
+        "An array off an edge needs both the number of pieces and the pitch.",
+    "Řada potřebuje počet nebo rozteč.": "An array needs the number of pieces or the pitch.",
+    "Řada se na dráhu nevejde.": "The array does not fit on the path.",
 }

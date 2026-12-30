@@ -7,9 +7,9 @@ from collections.abc import Callable
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QPainterPath
 
-from ..geometry.curves import Pt
+from ..geometry.curves import Edge, Pt
 from ..i18n import tr
-from ..model.document import OUTLINE, Part, Placement
+from ..model.document import LINE, OUTLINE, Part, Placement
 from ..model.edit import all_dependents, replace_outline
 from ..model.expr import ExprError, evaluate
 from ..model.nodes import bend_edge, make_loop, move_node, remove_node, split_edge
@@ -20,13 +20,15 @@ from .tools import NumberEntry, Tool
 
 
 class DrawTool(Tool):
-    """Nový obrys kliknutími. S ``host`` kreslí díru do hotového obrysu."""
+    """Nový obrys kliknutími. S ``host`` kreslí díru do hotového obrysu, s ``line`` čáru s tloušťkou."""
     cursor = Qt.CursorShape.CrossCursor
     wants_tab = True
 
-    def __init__(self, canvas, host: str | None = None, message: Callable[[str], None] | None = None):
+    def __init__(self, canvas, host: str | None = None, message: Callable[[str], None] | None = None,
+                 line: bool = False):
         super().__init__(canvas)
         self.host = host
+        self.line = line
         self.points: list[tuple[Pt, Pt | None]] = []
         self._message = message or (lambda _text: None)
         self._arc = False
@@ -41,6 +43,9 @@ class DrawTool(Tool):
             return tr("Klikněte bod, kterým oblouk prochází · A zpět na úsečku")
         if self._arc:
             return tr("Klikněte konec oblouku")
+        if self.line:
+            return tr("Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · "
+                      "Enter čáru ukončí · klik na první uzel ji uzavře · Backspace vrátí uzel · Esc zruší")
         return tr("Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · "
                   "Enter uzavře · Backspace vrátí uzel · Esc zruší")
 
@@ -69,7 +74,7 @@ class DrawTool(Tool):
             self.finish()
         elif e.button() == Qt.MouseButton.LeftButton:
             if self._over_first(e.position()) and (not self._arc or self._via):
-                self.finish()
+                self.finish(closed=True)
             else:
                 self.add(self._at(e))
 
@@ -154,12 +159,16 @@ class DrawTool(Tool):
             self._entry.deleteLater()
             self._entry = None
 
-    def finish(self) -> None:
-        points = list(self.points)
-        if self._via and points:                 # rozdělaný oblouk uzavře obrys
+    def finish(self, closed: bool = False) -> None:
+        points, closed = list(self.points), closed or not self.line
+        if self._via and points and closed:      # rozdělaný oblouk uzavře obrys
             points[0] = (points[0][0], self._via)
-        if len(points) < (2 if any(via for _, via in points) else 3):
-            self._message(tr("Obrys potřebuje aspoň tři uzly."))
+        if not closed and len(points) < 2:
+            self._message(tr("Čára potřebuje aspoň dva uzly."))
+            return
+        if closed and len(points) < (2 if any(via for _, via in points) else 3):
+            self._message(tr("Uzavřená čára potřebuje aspoň tři uzly.") if self.line
+                          else tr("Obrys potřebuje aspoň tři uzly."))
             return
         session = self.session
         if self.host:
@@ -171,14 +180,17 @@ class DrawTool(Tool):
             new = host
         else:
             new = session.document.new_id()
-            part = Part(new, session.document.new_name(tr("Volný tvar")), OUTLINE,
-                        placement=Placement(ref="origin"), outline=make_loop(points))
+            name, kind, dims = (tr("Čára"), LINE, {"t": "1"}) if self.line else (tr("Volný tvar"), OUTLINE, {})
+            part = Part(new, session.document.new_name(name), kind, dims,
+                        placement=Placement(ref="origin"), outline=make_loop(points, closed=closed))
             error = session.change(tr("Vložení dílu"), lambda d: d.parts.__setitem__(new, part))
         if error:
             self._message(error)
             return
         self.canvas.set_tool()
         session.select([new])
+        if self.line:
+            self.canvas.placed.emit(new)         # tloušťka se zadává hned po nakreslení
 
     def paint(self, painter: QPainter) -> None:
         canvas = self.canvas
@@ -245,8 +257,13 @@ class NodeTool(Tool):
         return best[1] if best[0] <= 10 else None
 
     def _edge_at(self, q: QPointF) -> str | None:
+        if self._part is None:
+            return None
         p, best, found = self.canvas.to_world(q), 9.0, None
-        for name, edge in self._part.edges.items() if self._part else ():
+        if self._part.shape.paths:               # u čáry s tloušťkou platí klik kamkoli do materiálu
+            best += max(t for _, t in self._part.shape.walls) * self.canvas.scale
+        for name, seg in self._part.shape.curves.items():
+            edge = Edge(seg).transformed(self._part.transform)
             d1, d2 = edge.project(p, "mid")
             if abs(d1) <= edge.length / 2 and abs(d2) * self.canvas.scale < best:
                 best, found = abs(d2) * self.canvas.scale, name

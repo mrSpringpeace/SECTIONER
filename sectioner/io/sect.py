@@ -9,7 +9,9 @@ from typing import Any
 
 from ..i18n import tr
 from ..model.document import (
+    LINE,
     ArcSpec,
+    Array,
     CustomPoint,
     Document,
     GeomRef,
@@ -17,6 +19,7 @@ from ..model.document import (
     Operation,
     Outline,
     Part,
+    Piece,
     Placement,
 )
 from ..model.expr import format_number
@@ -24,7 +27,7 @@ from ..model.resolve import Resolved
 from .beamer import beamer_section
 from .files import write_text
 
-VERSION = 1
+VERSION = 2          # 2 přidává řady, čáry s tloušťkou a elipsy
 
 
 class SectError(ValueError):
@@ -41,8 +44,17 @@ def _compact(value: Any) -> Any:
     return value
 
 
+def _version(doc: Document) -> int:
+    """Nejstarší verze formátu, která průřez popíše celý, aby ho otevřel i starší program."""
+    for p in doc.parts.values():
+        nodes = [n for loop in p.outline.loops for n in loop] if p.outline else []
+        if p.array or p.kind in (LINE, "ellipse") or any(n.arc and n.arc.ell for n in nodes):
+            return 2
+    return 1
+
+
 def dumps(doc: Document, resolved: Resolved, joined: bool = True) -> str:
-    data: dict[str, Any] = {"format": "sect", "version": VERSION, "units": "mm", "name": doc.name, "model": {
+    data: dict[str, Any] = {"format": "sect", "version": _version(doc), "units": "mm", "name": doc.name, "model": {
         "parameters": [{"name": k, "value": v} for k, v in doc.parameters.items()],
         "parts": [_compact(asdict(p)) for p in doc.parts.values()],
         "operations": [asdict(o) for o in doc.operations.values()],
@@ -161,13 +173,26 @@ def _outline(r: _Reader | None) -> Outline | None:
     return Outline(loops, r.flag("closed", True))
 
 
+def _array(r: _Reader | None) -> Array | None:
+    if r is None:
+        return None
+    pieces = r.child("pieces")
+    found = {n: pieces.child(n) for n in pieces.data} if pieces else {}
+    if any(p is None or not n.isdecimal() or str(int(n)) != n or int(n) < 2 for n, p in found.items()):
+        raise r.wrong(f"{r.where}.pieces")
+    return Array(r.text("count", ""), r.text("pitch", ""), r.text("end", "0"), r.text("direction", "0"),
+                 {n: Piece(p.text("shift", "0"), p.flag("omit")) for n, p in found.items()})
+
+
 def _part(r: _Reader) -> Part:
     dims = r.child("dims")
+    if "#" in r.text("id"):                      # vyhrazené pro kusy řad
+        raise r.wrong(f"{r.where}.id")
     return Part(r.text("id"), r.text("name"), r.text("kind"),
                 {k: dims.text(k) for k in dims.data} if dims else {}, _placement(r.child("placement")),
                 [CustomPoint(p.text("name"), p.text("base", "centroid"), p.text("dy", "0"), p.text("dz", "0"))
                  for p in r.readers("points")], _outline(r.child("outline")), r.flag("free"),
-                r.choice("side", ("mid", "left", "right"), "mid"))
+                r.choice("side", ("mid", "left", "right"), "mid"), _array(r.child("array")))
 
 
 def _by_key(items: list[tuple[str, Any]], where: str) -> dict[str, Any]:
@@ -187,8 +212,8 @@ def loads(text: str) -> Document:
     version = raw.get("version")
     if isinstance(version, int) and version > VERSION:
         raise SectError(tr("Soubor uložila novější verze programu."))
-    if version != VERSION or "model" not in raw:
-        raise _Reader.wrong("version" if version != VERSION else "model")
+    if version not in range(1, VERSION + 1) or isinstance(version, bool | float) or "model" not in raw:
+        raise _Reader.wrong("model" if version in range(1, VERSION + 1) else "version")
     if raw.get("units", "mm") != "mm":
         raise SectError(tr("Soubor není v milimetrech."))
     m = _Reader(raw["model"], "model")

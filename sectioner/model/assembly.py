@@ -12,6 +12,7 @@ from ..geometry.boolean import apply_operation, as_area, fine, pieces, to_polygo
 from ..geometry.contacts import Contact, find_contacts, groups
 from ..geometry.curves import Tol
 from ..geometry.tolerances import JOIN
+from .document import part_of, piece_id
 
 if TYPE_CHECKING:
     from .document import Document
@@ -22,13 +23,18 @@ class Assembly:
     """Drží jen odkazy na vyhodnocené díly; vše ostatní se dopočítá, až když je potřeba."""
 
     def __init__(self, doc: Document, resolved: Resolved):
-        self.parts = resolved.parts
+        self.parts = resolved.bodies                 # díly i další kusy řad
         self.operations = {k: op for k, op in doc.operations.items() if k not in resolved.errors}
         self.accepted = {frozenset(pair) for pair in doc.accepted}
-        self.owner = {i: op.id for op in self.operations.values() for i in (op.target, *op.tools)}
+        pieces: dict[str, list[str]] = {}
+        for i in self.parts:
+            pieces.setdefault(part_of(i), []).append(i)
+        self.pieces = pieces
+        self.owner = {i: op.id for op in self.operations.values() for x in (op.target, *op.tools)
+                      for i in pieces.get(x, [x])}
         self.top = [i for i in (*self.parts, *self.operations) if i not in self.owner]
-        self.anchors = {pid: p.placement for pid, p in doc.parts.items()
-                        if pid in self.parts and p.placement.kind == "edge" and p.placement.target}
+        self.anchors = {i: p.placement for pid, p in doc.parts.items() for i in pieces.get(pid, ())
+                        if p.placement.kind == "edge" and p.placement.target}
         self._fine: dict[str, BaseGeometry] = {}
 
     def outer(self, item: str) -> str:
@@ -46,8 +52,10 @@ class Assembly:
             result: BaseGeometry = part.polygon if tol is fine else to_polygon(part.region, tol)
         else:
             op = self.operations[item]
-            result = apply_operation(op.kind, self.geometry(op.target, tol),
-                                     [self.geometry(t, tol) for t in op.tools])
+            first, *rest = [self.geometry(i, tol) for i in self.pieces.get(op.target, [op.target])]
+            target = as_area(shapely.union_all([first, *rest])) if rest else first
+            result = apply_operation(op.kind, target, [self.geometry(i, tol) for t in op.tools
+                                                       for i in self.pieces.get(t, [t])])
         if tol is fine:
             self._fine[item] = result
         return result
@@ -63,7 +71,8 @@ class Assembly:
     @property
     def warnings(self) -> list[Contact]:
         """Mezery, překryvy a dotyky v bodě, které uživatel nepotvrdil jako záměr."""
-        return [c for c in self.contacts if c.kind != "touch" and frozenset((c.a, c.b)) not in self.accepted]
+        return [c for c in self.contacts if c.kind != "touch"
+                and frozenset((part_of(c.a), part_of(c.b))) not in self.accepted]
 
     @cached_property
     def clusters(self) -> list[list[str]]:
@@ -81,7 +90,7 @@ class Assembly:
         op = self.operations[item]
         if op.kind != "union":
             return [None]
-        return [i for x in (op.target, *op.tools) for i in self.leaves(x)]
+        return [i for x in (op.target, *op.tools) for y in self.pieces.get(x, [x]) for i in self.leaves(y)]
 
     def _separate_groups(self, tol: Tol) -> list[tuple[list[str], list[Polygon]]]:
         out = []
@@ -126,7 +135,7 @@ class Assembly:
         """Díly ukotvené na hranu v místě, kde operace materiál odebrala."""
         out = []
         for pid, placement in self.anchors.items():
-            item = placement.target.part
+            item = piece_id(placement.target.part, placement.target.instance)
             if item not in self.owner or pid not in self.parts:
                 continue
             edge = self.parts[item].tracks[placement.target.name]

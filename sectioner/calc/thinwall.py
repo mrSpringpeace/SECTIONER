@@ -52,9 +52,11 @@ class ThinBody:
     def is_flat(self) -> bool:
         """Stěny leží skoro v jedné přímce: ohyb přes jejich tloušťku střednice nepopíše."""
         area = self.lengths * self.t
-        middle = (self.nodes[self.walls[:, 0]] + self.nodes[self.walls[:, 1]]) / 2
+        a, b = self.nodes[self.walls[:, 0]], self.nodes[self.walls[:, 1]]
+        middle, along = (a + b) / 2, b - a
         middle = middle - (area @ middle) / area.sum()
-        spread = np.linalg.eigvalsh((middle * area[:, None]).T @ middle / area.sum())
+        weight = area[:, None] / area.sum()
+        spread = np.linalg.eigvalsh((middle * weight).T @ middle + (along * weight).T @ along / 12)
         return bool(spread[0] < (2 * self.t.max()) ** 2)
 
 

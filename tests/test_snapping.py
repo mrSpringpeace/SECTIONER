@@ -3,9 +3,10 @@ import math
 import pytest
 from builders import at, doc, on_edge, part
 
+from sectioner.model.array import nice_step
 from sectioner.model.edit import set_placement
 from sectioner.model.resolve import resolve
-from sectioner.model.snapping import Grab, SnapOptions, drag, nice_step
+from sectioner.model.snapping import Grab, SnapOptions, drag
 
 FREE = SnapOptions(reach=1.0, tidy=0.5)
 

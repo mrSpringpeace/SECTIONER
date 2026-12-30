@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 
 import numpy as np
@@ -13,8 +13,9 @@ from shapely.geometry import Polygon
 from ..calc.area import Moments
 from ..geometry.curves import Chain, Edge, Frame, Pt, Region, Segment, Track, Transform
 from ..i18n import tr
+from .array import Spread, spread
 from .assembly import Assembly
-from .document import LINE, OUTLINE, Document, ModelError, Part, Placement
+from .document import LINE, OUTLINE, Document, GeomRef, ModelError, Part, Placement, piece_id
 from .expr import ExprError, evaluate, names_in
 from .outline import build_line, build_outline
 from .shapes import BuiltShape, ShapeError, build_shape
@@ -72,7 +73,23 @@ class Resolved:
     values: dict[str, float] = field(default_factory=dict)
     parts: dict[str, ResolvedPart] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)   # díl, operace nebo „param:jméno“ → důvod
+    copies: dict[str, ResolvedPart] = field(default_factory=dict)    # další kusy řad, <díl>#<číslo>
+    spreads: dict[str, Spread] = field(default_factory=dict)         # rozmístění kusů po dílech
     assembly: Assembly = None  # type: ignore[assignment]
+
+    @property
+    def bodies(self) -> dict[str, ResolvedPart]:
+        """Všechny díly i s dalšími kusy řad."""
+        out: dict[str, ResolvedPart] = {}
+        for pid, part in self.parts.items():
+            out[pid] = part
+            for n in self.spreads[pid].offsets if pid in self.spreads else ():
+                out[piece_id(pid, n)] = self.copies[piece_id(pid, n)]
+        return out
+
+    def body(self, ref: GeomRef) -> ResolvedPart | None:
+        """Díl nebo kus řady, na který odkaz ukazuje."""
+        return self.copies.get(piece_id(ref.part, ref.instance)) if ref.instance else self.parts.get(ref.part)
 
 
 @lru_cache(maxsize=4096)
@@ -158,8 +175,11 @@ def anchor_frame(doc: Document, out: Resolved, p: Placement, d1: float) -> Frame
     """Bod a osy, od kterých se měří ``d2`` (u hrany), nebo počátek posunutý o ``d1``."""
     if p.kind == "origin" or p.target is None:
         return Frame((d1, 0.0), (1.0, 0.0), (0.0, 1.0))
-    target = out.parts.get(p.target.part)
+    target = out.body(p.target)
     if target is None:
+        if p.target.part in out.parts:
+            raise ModelError(tr("Kus {n} řady „{name}“, na kterém kotví, v řadě není.", n=p.target.instance,
+                                name=doc.label(p.target.part)))
         if p.target.part in doc.parts:
             raise ModelError(tr("Díl „{name}“, na kterém kotví, má chybu.", name=doc.label(p.target.part)))
         raise ModelError(tr("Díl, na kterém kotví, neexistuje."))
@@ -172,18 +192,44 @@ def anchor_frame(doc: Document, out: Resolved, p: Placement, d1: float) -> Frame
     return target.tracks[p.target.name].frame(p.datum, d1)
 
 
-def locate(doc: Document, out: Resolved, part: Part, points: dict[str, Pt]) -> Transform:
-    """Umístění dílu podle jeho kotvy."""
+def locate(doc: Document, out: Resolved, part: Part, points: dict[str, Pt], along: float = 0.0) -> Transform:
+    """Umístění dílu podle jeho kotvy, na hraně případně o ``along`` dál."""
     p = part.placement
     if p.ref not in points:
         raise ModelError(tr("Bod „{name}“ na dílu není.", name=p.ref))
-    frame = anchor_frame(doc, out, p, _number(p.d1, out.values, tr("poloha")))
+    frame = anchor_frame(doc, out, p, _number(p.d1, out.values, tr("poloha")) + along)
     goal = frame.point(_number(p.d2, out.values, tr("poloha")))
     angle = math.radians(_number(p.angle, out.values, tr("úhel")))
     if p.kind == "edge" and p.relative_angle:
         angle += frame.angle
     turned = Transform(angle, mirror=p.mirror).direction(points[p.ref])
     return Transform(angle, goal[0] - turned[0], goal[1] - turned[1], p.mirror)
+
+
+def place_pieces(doc: Document, out: Resolved, first: ResolvedPart) -> None:
+    """Doplní další kusy řady podle polohy prvního."""
+    part = doc.parts[first.id]
+    for n in out.spreads.pop(first.id, Spread({})).offsets:
+        out.copies.pop(piece_id(first.id, n), None)
+    if part.array is None:
+        return
+    p, run, track = part.placement, None, None
+    if p.kind == "edge" and p.target:
+        anchor_frame(doc, out, p, 0.0)           # ohlásí chybějící cíl
+        track = out.body(p.target).tracks[p.target.name]
+        run = track.run(p.datum, _number(p.d1, out.values, tr("poloha")))
+
+    def number(text: str, what: str) -> float:
+        return _number(text, out.values, what)
+    found = spread(part.array, number, run, bool(track and track.closed), track.length if track else 0.0)
+    turn = 0.0 if track else math.radians(number(part.array.direction, tr("směr řady")))
+    for n, offset in found.offsets.items():
+        if track:
+            tf = locate(doc, out, part, first.local_points, found.sign * offset)
+        else:
+            tf = first.transform.then(Transform(0.0, offset * math.cos(turn), offset * math.sin(turn)))
+        out.copies[piece_id(first.id, n)] = replace(first, id=piece_id(first.id, n), transform=tf)
+    out.spreads[first.id] = found
 
 
 def part_order(doc: Document) -> tuple[list[str], list[list[str]]]:
@@ -234,11 +280,15 @@ def resolve(doc: Document) -> Resolved:
         part = doc.parts[pid]
         try:
             shape, points = build_local(part, out.values)
-            built[pid] = out.parts[pid] = ResolvedPart(pid, shape, locate(doc, out, part, points), points)
+            out.parts[pid] = ResolvedPart(pid, shape, locate(doc, out, part, points), points)
+            place_pieces(doc, out, out.parts[pid])
+            built[pid] = out.parts[pid]
         except (ModelError, ShapeError) as e:
             out.errors[pid] = str(e)
         except ArithmeticError:
             out.errors[pid] = tr("Tvar nejde s těmito rozměry spočítat.")
+        if pid in out.errors:
+            out.parts.pop(pid, None)             # na dílu s vadnou řadou se nekotví
     out.parts = {pid: built[pid] for pid in doc.parts if pid in built}
     _check_operations(doc, out)
     return out

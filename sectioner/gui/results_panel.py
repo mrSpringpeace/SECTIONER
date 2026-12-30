@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..calc.area import moments_about
 from ..i18n import tr
+from ..model.document import part_of
 from ..model.expr import ExprError, evaluate
 from .fields import CommitField, mark_invalid
 from .session import Session
@@ -104,6 +105,7 @@ class ResultsPanel(QWidget):
         self.rows: dict[str, QTreeWidgetItem] = {}
         for title, rows in GROUPS:
             self._group(title, [(key, *rest) for key, *rest in rows])
+        self._torsion_title = self.table.topLevelItem(3)
         self._group(CUSTOM, [(f"own_{key}", *rest) for key, *rest in CUSTOM_ROWS])
         box.addWidget(self.table, 1)
 
@@ -172,6 +174,12 @@ class ResultsPanel(QWidget):
 
     def _show_torsion(self) -> None:
         p, t = self.session.properties, self.session.torsion
+        title = tr(GROUPS[3][0]) + (f" ({tr('střednicový výpočet')})" if t and t.midline else "")
+        if self._torsion_title.text(0) != title:
+            self._torsion_title.setText(0, title)
+            self._torsion_title.setToolTip(0, tr(
+                "Tenkostěnný průřez se počítá po střednicích stěn, bez materiálu v koutech.")
+                if t and t.midline else "")
         for key in _TORSION:
             value = getattr(t, key) if t else None
             if p is None:
@@ -212,14 +220,22 @@ class ResultsPanel(QWidget):
     def _show_warnings(self) -> None:
         asm, doc = self.session.resolved.assembly, self.session.document
         found: list[tuple[str, tuple[str, ...], bool]] = []
+        alike: dict[tuple, list] = {}                    # stejný dotyk všech kusů řady je jeden řádek
         for c in asm.warnings:
-            names = f"{doc.label(c.a)} – {doc.label(c.b)}"
+            alike.setdefault((frozenset((part_of(c.a), part_of(c.b))), c.kind), []).append(c)
+        for same in alike.values():
+            c = max(same, key=lambda c: c.size)
+            many = len(same) > 1
+            a, b = (part_of(c.a), part_of(c.b)) if many else (c.a, c.b)
+            names = f"{doc.label(a)} – {doc.label(b)}" + (f" ({len(same)}×)" if many else "")
             text = {"gap": tr("mezera {size} mm", size=number(c.size, 3)),
                     "overlap": tr("překryv {size} mm²", size=number(c.size, 3)),
                     "point": tr("dotyk jen v bodě, díly nejsou spojené")}[c.kind]
-            found.append((f"{names}: {text}", (c.a, c.b), True))
-        found += [(tr("{name}: v místě kotvy už není materiál", name=doc.label(pid)), (pid,), False)
+            found.append((f"{names}: {text}", (part_of(c.a), part_of(c.b)), True))
+        found += [(tr("{name}: v místě kotvy už není materiál", name=doc.label(pid)), (part_of(pid),), False)
                   for pid in asm.unsupported]
+        found += [(tr("{name}: na dráhu se nevešlo kusů: {n}", name=doc.label(pid), n=s.missing), (pid,), False)
+                  for pid, s in self.session.resolved.spreads.items() if s.missing]
         if found == self._warned:
             return
         self._warned = found

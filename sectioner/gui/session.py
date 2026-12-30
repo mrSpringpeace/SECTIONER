@@ -28,6 +28,7 @@ class Session(QObject):
         self.path: Path | None = None
         self.joined_export = True
         self.selection: list[str] = []        # díly a operace v pořadí výběru
+        self.piece = 0                        # kus vybrané řady, na který se kliklo; 0 = žádný další
         self.torsion: TorsionResult | None = None
         self._worker = worker if worker is not None else TorsionWorker()
         self._ticket = 0
@@ -67,10 +68,10 @@ class Session(QObject):
         if gone:
             self.selection_changed.emit()
 
-    def select(self, items: Iterable[str]) -> None:
+    def select(self, items: Iterable[str], piece: int = 0) -> None:
         items = list(dict.fromkeys(items))
-        if items != self.selection:
-            self.selection = items
+        if (items, piece) != (self.selection, self.piece):
+            self.selection, self.piece = items, piece
             self.selection_changed.emit()
 
     @property
@@ -166,7 +167,7 @@ class Session(QObject):
         self.settle()
         self.history = History(doc or Document())
         self.path = path
-        self.selection = []
+        self.selection, self.piece = [], 0
         self._show(self.history.document, resolve(self.history.document))
         self.selection_changed.emit()
 

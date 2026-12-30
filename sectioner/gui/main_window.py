@@ -24,7 +24,7 @@ from ..i18n import set_language, tr
 from ..io.beamer import save_beamer
 from ..io.catalog import CatalogItem, load_catalog, save_user_item
 from ..io.clip import copy_parts, paste_parts
-from ..model.document import OUTLINE, Document, Operation, Part, Placement
+from ..model.document import OUTLINE, Document, Operation, Part, Placement, part_of, piece_id
 from ..model.edit import delete_operation, set_free
 from ..model.resolve import resolve
 from ..model.shapes import SHAPES
@@ -192,6 +192,12 @@ class MainWindow(QMainWindow):
                            checked=self.settings.flag("show_marks"))
         self.act_grid_step = a(tr("Krok mřížky…"), self.ask_grid)
         self.act_draw = a(tr("Kreslit obrys"), lambda: self.canvas.draw_outline(), "Ctrl+L", "outline")
+        self.act_line = a(tr("Kreslit čáru s tloušťkou"), lambda: self.canvas.draw_outline(line=True),
+                          "Ctrl+Shift+L", "line")
+        self.act_array = a(tr("Rozmístit v řadě"), lambda: self.parts.card.start_array(), icon="array")
+        self.act_detach = a(tr("Osamostatnit kus"), lambda: self.parts.card.array.detach_piece())
+        self.act_omit = a(tr("Vynechat kus"), lambda: self.parts.card.array.omit_piece())
+        self.act_explode = a(tr("Rozpadnout řadu"), lambda: self.parts.card.array.explode_array())
         self.act_hole = a(tr("Kreslit díru do obrysu"), self.draw_hole)
         self.act_nodes = a(tr("Upravit uzly obrysu"), self.edit_nodes)
         self.act_catalog = a(tr("Katalog profilů…"), self.open_catalog, "Ctrl+K", "catalog")
@@ -223,6 +229,8 @@ class MainWindow(QMainWindow):
                          self.act_all])
         menu.addSeparator()
         menu.addActions([self.act_turn, self.act_mirror, self.act_free])
+        menu.addSeparator()
+        menu.addActions([self.act_array, self.act_detach, self.act_omit, self.act_explode])
         menu = bar.addMenu(tr("Vložit"))
         group = ""
         for key, shape in SHAPES.items():
@@ -231,7 +239,7 @@ class MainWindow(QMainWindow):
             group = shape.group
             menu.addAction(self.shape_actions[key])
         menu.addSeparator()
-        menu.addActions([self.act_catalog, self.act_draw])
+        menu.addActions([self.act_catalog, self.act_draw, self.act_line])
         menu = bar.addMenu(tr("Tvar"))
         menu.addActions([*self.ops.values(), self.act_split])
         menu.addSeparator()
@@ -246,7 +254,7 @@ class MainWindow(QMainWindow):
         top = QToolBar(tr("Hlavní lišta"), objectName="top", movable=False)
         top.setIconSize(QSize(20, 20))
         for group_ in ([self.act_new, self.act_open, self.act_save], [self.act_undo, self.act_redo],
-                       [self.act_duplicate], [*self.ops.values()],
+                       [self.act_duplicate, self.act_array], [*self.ops.values()],
                        [self.act_fit, self.act_grid, self.act_snap, self.act_marks]):
             top.addActions(group_)
             top.addSeparator()
@@ -260,7 +268,7 @@ class MainWindow(QMainWindow):
             group = shape.group
             side.addAction(self.shape_actions[key])
         side.addSeparator()
-        side.addActions([self.act_draw, self.act_catalog])
+        side.addActions([self.act_draw, self.act_line, self.act_catalog])
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, side)
 
     def _choices(self, menu, key: str, options: dict[str, str], default: str) -> None:
@@ -292,6 +300,10 @@ class MainWindow(QMainWindow):
         menu.addActions([self.act_duplicate, self.act_copy, self.act_delete])
         menu.addSeparator()
         menu.addActions([self.act_turn, self.act_mirror, self.act_free])
+        array = [a for a in (self.act_array, self.act_detach, self.act_omit, self.act_explode) if a.isEnabled()]
+        if array:
+            menu.addSeparator()
+            menu.addActions(array)
         shape = [a for a in (*self.ops.values(), self.act_split, self.act_nodes, self.act_hole) if a.isEnabled()]
         if shape:
             menu.addSeparator()
@@ -344,9 +356,15 @@ class MainWindow(QMainWindow):
             action.setEnabled(bool(chosen))
         self.act_free.setChecked(self._all_free())
         built = bool(one and one.id in self.session.resolved.parts)
-        self.act_nodes.setEnabled(built and one.kind == OUTLINE)
+        in_row = bool(built and one.array)
+        piece = in_row and piece_id(one.id, self.session.piece) in self.session.resolved.copies
+        self.act_array.setEnabled(built and not in_row)
+        self.act_explode.setEnabled(in_row)
+        self.act_detach.setEnabled(piece)
+        self.act_omit.setEnabled(piece)
+        self.act_nodes.setEnabled(built and one.outline is not None)
         self.act_hole.setEnabled(built and one.kind == OUTLINE)
-        self.act_to_catalog.setEnabled(built and one.kind != OUTLINE)
+        self.act_to_catalog.setEnabled(built and one.kind in SHAPES)
         self._on_tool()
 
     def finish_editing(self) -> bool:
@@ -568,7 +586,7 @@ class MainWindow(QMainWindow):
     def select_all(self) -> None:
         if not self._field_has_focus("selectAll"):
             self.canvas.set_tool()
-            self.session.select([*self.session.resolved.assembly.top])
+            self.session.select(map(part_of, self.session.resolved.assembly.top))
 
     # ── soubory ─────────────────────────────────────────────────────────────
 
