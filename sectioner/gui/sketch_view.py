@@ -95,6 +95,7 @@ class Layout:
         self.sketch = Sketch(g)
         self.labels: list[Label] = []
         spots = [self.spot(n) for n in self.sketch.at]
+        self.taken = [QRectF(p.x() - 5, p.y() - 5, 10, 10) for p in spots]      # uzly zůstanou vidět
         self.middle = QPointF(sum(p.x() for p in spots) / len(spots), sum(p.y() for p in spots) / len(spots))
         for rule in outline.rules:
             if rule.kind in DIMENSIONS:
@@ -113,15 +114,22 @@ class Layout:
         return self.canvas.to_screen(self.tf.apply(((py + qy) / 2 + (qz - pz) * k / 2,
                                                     (pz + qz) / 2 - (qy - py) * k / 2)))
 
-    def _free_box(self, center: QPointF, text: str, step: QPointF) -> QRectF:
-        """Místo popisku; dokud se kryje s jiným, posouvá se o ``step``."""
+    def _free_box(self, center: QPointF, text: str, step: QPointF, near: bool = False) -> QRectF:
+        """Místo popisku; dokud se kryje s jiným nebo s uzlem, posouvá se o ``step``. S ``near`` hledá nejbližší
+        volné místo všemi směry, takže značka zůstane u své hrany."""
         size = self.metrics.boundingRect(text)
         width, height = max(size.width() + 8, 15.0), size.height() + 2
         corner = center - QPointF(width / 2, height / 2)
-        for i in range(12):
-            box = QRectF(corner + step * i, QSizeF(width, height))
-            if not any(box.intersects(other.box) for other in self.labels):
+        side = QPointF(-step.y(), step.x())
+        moves = [step * i for i in range(12)]
+        if near:
+            moves = sorted((step * (i / 2) + side * (k / 2) for i in range(-6, 7) for k in range(-6, 7)),
+                           key=lambda p: round(math.hypot(p.x(), p.y()), 6))
+        for move in moves:
+            box = QRectF(corner + move, QSizeF(width, height))
+            if not any(box.intersects(other) for other in self.taken):
                 break
+        self.taken.append(box)
         return box
 
     def _outward(self, p: QPointF, along: QPointF) -> QPointF:
@@ -201,7 +209,7 @@ class Layout:
                     continue
                 along, p = QPointF(1, 0), self.spot(ref)
             inward = -self._outward(p, along)
-            self.labels.append(Label(rule, text, self._free_box(p + inward * 13, text, along * 17)))
+            self.labels.append(Label(rule, text, self._free_box(p + inward * 13, text, along * 17, True)))
 
     def _drawn(self, edge: str) -> float:
         a, b = (self.spot(n) for n in self.sketch.edges[edge])
