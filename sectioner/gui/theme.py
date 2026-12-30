@@ -151,6 +151,7 @@ def build_qss(theme: str) -> str:
     QPushButton:disabled {{ color: {t['muted']}; border-color: {t['border']}; }}
     QPushButton#choice:checked {{ background: {t['accent_bg']}; color: {t['accent_fg']};
         border: 1px solid {t['accent']}; }}
+    QPushButton#relation {{ padding: 3px 2px; min-width: 0; }}
     QPushButton#primary {{ background: {t['accent']}; color: {t['on_accent']}; border: none;
         font-weight: bold; padding: 6px 16px; }}
     QPushButton#primary:hover {{ background: {t['accent_fg']}; }}

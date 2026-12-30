@@ -158,10 +158,6 @@ EN: dict[str, str] = {
     "Statický moment plochy vedle osy z v těžišti.": "First moment of the area beside the centroidal z axis.",
     "Světlý": "Light",
     "Tažené profily": "Extruded profiles",
-    "Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · "
-    "S na plynulou křivku · Delete smaže uzel · Esc konec úprav":
-        "Drag moves a node · double-click on an edge inserts one · A turns the edge into an arc · "
-        "S into a smooth curve · Delete removes a node · Esc ends editing",
     "Tažený I": "Extruded I",
     "Tažený L": "Extruded L",
     "Tažený T": "Extruded T",
@@ -602,4 +598,68 @@ EN: dict[str, str] = {
     "Řádek {line}: síť zapsanou přímo v instanci program neumí.":
         "Line {line}: a mesh written directly inside an instance is not supported.",
     "šikmo, zadaná normála": "oblique, given normal",
+    "Doplní vodorovné, svislé, rovnoběžné, kolmé, tečné a soustředné hrany a stejné rádiusy, které kresba už má.":
+        "Adds the horizontal, vertical, parallel, perpendicular, tangent and concentric edges and equal "
+        "radii the drawing already has.",
+    "Hodnota kóty": "Dimension value",
+    "Hodnota musí být větší než nula.": "The value must be greater than zero.",
+    "Kóta nebo vazba": "Dimension or constraint",
+    "Kóta podle výběru: délka, vzdálenost, úhel nebo rádius  (D)":
+        "Dimension by selection: length, distance, angle or radius  (D)",
+    "Kóty a vazby": "Dimensions and constraints",
+    "Kóty a vazby nejde splnit současně. Ostatním odporuje {rule}.":
+        "The dimensions and constraints cannot all be met. The others are contradicted by {rule}.",
+    "Kóty a vazby se přidávají při úpravě uzlů, otevře ji dvojklik na díl.":
+        "Dimensions and constraints are added while editing nodes; double-click the part to start.",
+    "Najít vazby": "Find constraints",
+    "Najít vazby v kresbě": "Find constraints in the drawing",
+    "Nalezeno vazeb: {n}": "Constraints found: {n}",
+    "Obrys je plně určený.": "The outline is fully defined.",
+    "Smazat kótu": "Delete dimension",
+    "Smazat vazbu": "Delete constraint",
+    "Smazání vazby": "Constraint deletion",
+    "Tažením posunete uzel · dvojklik na hranu vloží uzel · Ctrl přidá do výběru · D kóta · A oblouk · S "
+    "plynulá křivka · Delete smaže uzel nebo vazbu · Esc konec úprav":
+        "Drag moves a node · double-click on an edge inserts a node · Ctrl adds to the selection · D "
+        "dimension · A arc · S smooth curve · Delete removes a node or constraint · Esc ends editing",
+    "Uzel je pevný.": "The node is fixed.",
+    "Vyberte dva oblouky.": "Select two arcs.",
+    "Vyberte dva uzly nebo středy oblouků.": "Select two nodes or arc centres.",
+    "Vyberte dvě hrany se společným uzlem, aspoň jednu zakřivenou.":
+        "Select two edges with a common node, at least one of them curved.",
+    "Vyberte dvě úsečky nebo dva oblouky.": "Select two straight edges or two arcs.",
+    "Vyberte dvě úsečky.": "Select two straight edges.",
+    "Vyberte jednu hranu, dva uzly, uzel a úsečku nebo dvě úsečky.":
+        "Select one edge, two nodes, a node and a straight edge, or two straight edges.",
+    "Vyberte jednu nebo dvě úsečky.": "Select one or two straight edges.",
+    "Vyberte oblouk.": "Select an arc.",
+    "Vyberte uzel a hranu, která jím neprochází.": "Select a node and an edge that does not pass through it.",
+    "Vyberte uzel nebo střed a úsečku, která jím neprochází.":
+        "Select a node or centre and a straight edge that does not pass through it.",
+    "Vyberte uzel.": "Select a node.",
+    "Vyberte uzly a hrany, další s Ctrl.": "Select nodes and edges, more with Ctrl.",
+    "Vyberte úsečku nebo dva uzly.": "Select a straight edge or two nodes.",
+    "Zbývá stupňů volnosti: {n}": "Degrees of freedom left: {n}",
+    "kolmo": "perpendicular",
+    "kolmá vzdálenost": "normal distance",
+    "kóta": "dimension",
+    "kóta ↔": "dimension ↔",
+    "kóta ↕": "dimension ↕",
+    "leží na": "on edge",
+    "pevný uzel": "fixed node",
+    "rovnoběžně": "parallel",
+    "rádius": "radius",
+    "soustředně": "concentric",
+    "stejně": "equal",
+    "střed hrany {n}": "centre of edge {n}",
+    "svisle": "vertical",
+    "svislá vzdálenost": "vertical distance",
+    "tečně": "tangent",
+    "vodorovná vzdálenost": "horizontal distance",
+    "vodorovně": "horizontal",
+    "vzdálenost": "distance",
+    "{rule} už plyne z ostatních kót a vazeb.":
+        "{rule} already follows from the other dimensions and constraints.",
+    "Úhel dvou úseček je od 0 do 180°, úsečky a vodorovné osy od −90 do 90°.":
+        "The angle of two edges is 0 to 180°, of an edge and the horizontal axis −90 to 90°.",
 }

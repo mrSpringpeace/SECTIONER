@@ -13,6 +13,7 @@ from ..calc.torsion_worker import TorsionWorker
 from ..io.sect import load_sect, save_sect
 from ..model.document import Document, ModelError
 from ..model.history import History
+from ..model.nodes import settle_outlines
 from ..model.resolve import Resolved, resolve
 
 
@@ -21,6 +22,8 @@ class Session(QObject):
     torsion_changed = Signal()
     selection_changed = Signal()
     refused = Signal(str)          # odmítnutá změna a důvod
+    picked_changed = Signal()      # výběr uzlů, hran nebo vazby při úpravě obrysu
+    rule_edit = Signal(str)        # kóta, jejíž hodnota se má přepsat
     interrupted = Signal()         # model se mění jinudy, rozdělané tažení má skončit
 
     def __init__(self, worker: Any = None, parent: QObject | None = None):
@@ -29,6 +32,9 @@ class Session(QObject):
         self.joined_export = True
         self.selection: list[str] = []        # díly a operace v pořadí výběru
         self.piece = 0                        # kus vybrané řady, na který se kliklo; 0 = žádný další
+        self.sketching: str | None = None     # díl, jehož uzly se právě upravují
+        self.picked: list[str] = []           # vybrané uzly, hrany a středy oblouků
+        self.rule: str | None = None          # vybraná kóta nebo vazba
         self.torsion: TorsionResult | None = None
         self._worker = worker if worker is not None else TorsionWorker()
         self._ticket = 0
@@ -74,6 +80,18 @@ class Session(QObject):
             self.selection, self.piece = items, piece
             self.selection_changed.emit()
 
+    def pick(self, refs: Iterable[str], rule: str | None = None) -> None:
+        """Vybere prvky upravovaného obrysu, nebo jednu jeho vazbu."""
+        now = list(dict.fromkeys(refs))
+        if (now, rule) != (self.picked, self.rule):
+            self.picked, self.rule = now, rule
+            self.picked_changed.emit()
+
+    def sketch(self, part_id: str | None) -> None:
+        """Začátek a konec úpravy uzlů."""
+        self.sketching, self.picked, self.rule = part_id, [], None
+        self.picked_changed.emit()
+
     @property
     def selected_parts(self) -> list[str]:
         """Vybrané díly; za operaci její díly."""
@@ -105,6 +123,7 @@ class Session(QObject):
             return doc, self.resolved, str(e)
         resolved = resolve(doc)
         before = self._settled().errors
+        settle_outlines(doc, resolved)
         fresh = [f"{doc.label(k)}: {v}" if not k.startswith("param:") else v
                  for k, v in resolved.errors.items() if k not in before]
         return doc, resolved, fresh[0] if fresh else None

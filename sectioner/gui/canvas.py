@@ -160,6 +160,7 @@ class Canvas(QWidget):
 
     def edit_outline(self, part_id: str) -> None:
         from .outline_editor import NodeTool
+        self.set_tool()                          # předchozí úprava nejdřív skončí
         self.set_tool(NodeTool(self, part_id, self.message.emit))
 
     def draw_outline(self, host: str | None = None, line: bool = False) -> None:

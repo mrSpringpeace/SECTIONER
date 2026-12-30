@@ -5,7 +5,7 @@ import math
 from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QPainterPath
+from PySide6.QtGui import QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPainterPath
 
 from ..geometry.curves import Bezier, Edge, Pt
 from ..geometry.spline import through
@@ -14,19 +14,25 @@ from ..model.document import LINE, OUTLINE, Part, Placement
 from ..model.edit import all_dependents, replace_outline
 from ..model.expr import ExprError, evaluate
 from ..model.nodes import (
+    add_rule,
     bend_edge,
     curve_edge,
+    delete_rules,
+    evaluator,
     handle_point,
     handles,
     make_loop,
     move_handle,
     move_node,
     remove_node,
+    set_rule_value,
     split_edge,
 )
 from ..model.outline import arc_through
 from ..model.shapes import ShapeError
+from ..model.sketch import CENTER, DIMENSIONS
 from .labels import point_label
+from .sketch_view import Layout, ValueEntry
 from .tools import NumberEntry, Tool
 
 
@@ -286,8 +292,13 @@ class NodeTool(Tool):
         self._drag = False
         self._refusal: str | None = None
         self._message = message or (lambda _text: None)
-        self.hint = tr("Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · "
-                       "S na plynulou křivku · Delete smaže uzel · Esc konec úprav")
+        self._layout: Layout | None = None
+        self.hint = tr("Tažením posunete uzel · dvojklik na hranu vloží uzel · Ctrl přidá do výběru · D kóta · "
+                       "A oblouk · S plynulá křivka · Delete smaže uzel nebo vazbu · Esc konec úprav")
+        self._entry: ValueEntry | None = None
+        self.session.picked_changed.connect(canvas.update)
+        self.session.rule_edit.connect(self.edit_value)
+        self.session.sketch(part_id)
 
     @property
     def _part(self):
@@ -328,14 +339,68 @@ class NodeTool(Tool):
         part = self.session.document.parts.get(self.part_id)
         if part is None or part.outline is None or self.session.selection != [self.part_id]:
             self.canvas.set_tool()
+            return
+        names = {x for loop in part.outline.loops for n in loop for x in (n.id, n.edge, n.edge + CENTER)}
+        known = {r.id for r in part.outline.rules}
+        rule = self.session.rule if self.session.rule in known else None
+        if self._entry and self._entry.rule not in known:
+            self._close_entry()
+        self.session.pick([r for r in self.session.picked if r in names], rule)
+
+    def _ref_at(self, q: QPointF) -> str | None:
+        """Uzel, střed oblouku nebo hrana pod kurzorem."""
+        node = self._node_at(q)
+        if node:
+            return None if ":" in node else node
+        for name, p in (self._layout.centers() if self._layout else {}).items():
+            if (p - q).manhattanLength() <= 8:
+                return name
+        return self._edge_at(q)
+
+    def edit_value(self, rule_id: str) -> None:
+        """Otevře pole s hodnotou kóty na jejím místě."""
+        outline, pid = self.session.document.parts[self.part_id].outline, self.part_id
+        rule = next((r for r in outline.rules if r.id == rule_id and r.kind in DIMENSIONS), None)
+        self._close_entry()
+        layout = self._arrange()
+        box = layout.box(rule_id) if layout else None
+        if rule is None or box is None:
+            return
+        self._entry = ValueEntry(self.canvas, rule, box, lambda text: self.session.change(
+            tr("Hodnota kóty"), lambda d: set_rule_value(d, self.session.resolved, pid, rule_id, text)),
+            self._close_entry)
+
+    def _close_entry(self) -> None:
+        entry, self._entry = self._entry, None
+        if entry:
+            entry.close_entry()
+            had = entry.hasFocus()
+            entry.hide()
+            entry.deleteLater()
+            if had:
+                self.canvas.setFocus()
 
     def press(self, e: QMouseEvent) -> None:
         if e.button() != Qt.MouseButton.LeftButton:
             return
-        self.chosen = self._node_at(e.position())
+        if self._entry:
+            self._entry.finish()
+            self._arrange()
         self._drag = False
         self._start = e.position()
-        if self.chosen is None and self._edge_at(e.position()) is None \
+        rule = self._layout.at(e.position()) if self._layout and self._node_at(e.position()) is None else None
+        if rule:
+            self.chosen = None
+            self.session.pick([], rule)
+            return
+        self.chosen, ref = self._node_at(e.position()), self._ref_at(e.position())
+        more = bool(e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+        if not more:
+            self.session.pick([ref] if ref else [])
+        elif ref:
+            picked = self.session.picked
+            self.session.pick([r for r in picked if r != ref] if ref in picked else [*picked, ref])
+        if self.chosen is None and ref is None and not more \
                 and self.canvas.part_at(self.canvas.to_world(e.position())) != self.part_id:
             self.canvas.set_tool()
         self.canvas.update()
@@ -365,6 +430,10 @@ class NodeTool(Tool):
         self._drag = False
 
     def double_click(self, e: QMouseEvent) -> None:
+        rule = self._layout.at(e.position()) if self._layout and self._node_at(e.position()) is None else None
+        if rule:
+            self.edit_value(rule)
+            return
         edge = self._edge_at(e.position())
         if edge and self._node_at(e.position()) is None:
             world, res = self.canvas.to_world(e.position()), self.session.resolved
@@ -382,7 +451,20 @@ class NodeTool(Tool):
             else:
                 self.canvas.set_tool()
             return True
+        if e.key() == Qt.Key.Key_D and not e.modifiers():
+            made: list[str] = []
+            picked = list(self.session.picked)
+            error = self.session.change(tr("Kóta nebo vazba"),
+                                        lambda d: made.append(add_rule(d, res, pid, "dimension", picked)))
+            if not error:
+                self.session.pick([], made[0])
+                self.session.rule_edit.emit(made[0])
+            return True
         if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self.session.rule:
+                rule = self.session.rule
+                self.session.change(tr("Smazání vazby"), lambda d: delete_rules(d, pid, [rule]))
+                return True
             if node and ":" not in node:
                 self.chosen = None
                 self._message(self.session.change(tr("Smazání uzlu"),
@@ -394,6 +476,8 @@ class NodeTool(Tool):
                 outline = self.session.document.parts[pid].outline
                 edge = handles(outline)[node][1] if ":" in node else next(
                     n.edge for loop in outline.loops for n in loop if n.id == node)
+            edge = edge or next((r for r in self.session.picked if r in self._part.shape.curves), None) \
+                if self._part else None
             if edge:
                 name, change = (tr("Oblouk"), bend_edge) if e.key() == Qt.Key.Key_A else (tr("Spline"), curve_edge)
                 self._message(self.session.change(name, lambda d: change(d, res, pid, edge)) or "")
@@ -414,15 +498,49 @@ class NodeTool(Tool):
 
     def leave(self) -> None:
         self.interrupt()
+        self._close_entry()
+        self.session.picked_changed.disconnect(self.canvas.update)
+        self.session.rule_edit.disconnect(self.edit_value)
+        self.session.sketch(None)
+
+    def _arrange(self) -> Layout | None:
+        """Rozmístí kóty a značky podle současného tvaru a pohledu."""
+        part, outline = self._part, self.session.document.parts[self.part_id].outline
+        self._layout = part and Layout(
+            self.canvas, evaluator(self.session.resolved.values)(outline), outline, part.transform,
+            QFontMetricsF(self.canvas.font()), {*self.session.picked, self.session.rule or ""})
+        return self._layout
+
+    def _paint_rules(self, painter: QPainter) -> None:
+        part, outline = self._part, self.session.document.parts[self.part_id].outline
+        if self._arrange() is None:
+            return
+        rule = next((r for r in outline.rules if r.id == self.session.rule), None)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for refs, color in (([rule.a, rule.b] if rule else [], "snap"), (self.session.picked, "snap")):
+            for ref in refs:
+                if ref in part.shape.curves:
+                    seg = part.shape.curves[ref].transformed(part.transform)
+                    points = [self.canvas.to_screen(p) for p in seg.flatten(0.2 / self.canvas.scale)]
+                    painter.setPen(self.canvas.pen(color, 3))
+                    painter.drawPolyline(points)
+        for name, q in self._layout.centers().items():
+            size = 5 if name in self.session.picked else 3
+            painter.setPen(self.canvas.pen("snap" if name in self.session.picked else "ghost", 1.2))
+            painter.drawLine(QPointF(q.x() - size, q.y()), QPointF(q.x() + size, q.y()))
+            painter.drawLine(QPointF(q.x(), q.y() - size), QPointF(q.x(), q.y() + size))
+        self._layout.paint(painter, self.session.rule)
 
     def paint(self, painter: QPainter) -> None:
+        self._paint_rules(painter)
         nodes = self._nodes()
         painter.setPen(self.canvas.pen("chosen_line", 1, Qt.PenStyle.DotLine))
         for name, (owner, _) in handles(self.session.document.parts[self.part_id].outline).items():
             if name in nodes:
                 painter.drawLine(self.canvas.to_screen(nodes[owner]), self.canvas.to_screen(nodes[name]))
         for name, p in nodes.items():
-            self.canvas.paint_handle(painter, p, name in (self._hover, self.chosen), round_=":" in name)
+            self.canvas.paint_handle(painter, p, name in (self._hover, self.chosen, *self.session.picked),
+                                     round_=":" in name)
         named = self.chosen or self._hover
         if named in nodes:
             p = nodes[named]

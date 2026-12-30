@@ -7,13 +7,14 @@ import pytest
 
 from sectioner import i18n
 from sectioner.gui import labels, main_window, parts_panel, results_panel
+from sectioner.model import sketch
 
 ROOT = Path(i18n.__file__).parent
 
 
 def texts():
     found = {*labels.source_texts(), *main_window.source_texts(), *parts_panel.source_texts(),
-             *results_panel.source_texts()}
+             *results_panel.source_texts(), *sketch.source_texts()}
     for path in ROOT.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr" and node.args:

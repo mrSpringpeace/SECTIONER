@@ -48,6 +48,7 @@ from .fields import CommitField, ExprField, mark_invalid
 from .labels import DATUMS, edge_label, path_label, point_label
 from .operation_card import OPERATIONS, OperationCard, free_tip
 from .session import Session
+from .sketch_box import SketchBox
 
 SIDES = {"mid": "na obě strany", "left": "vlevo od čáry", "right": "vpravo od čáry"}
 
@@ -401,6 +402,9 @@ class PartCard(Card):
         self.text.left.connect(self.finish_editing)
         self._grid.addWidget(apply, self._row + 2, 0, 1, 3)
         self._row += 3
+        self._title(tr("Kóty a vazby"))
+        self.sketch = SketchBox(self.session, self.part_id)
+        self._add_wide(self.sketch)
         self._text_shown: str | None = None
 
     # ── hodnoty ─────────────────────────────────────────────────────────────
@@ -425,6 +429,7 @@ class PartCard(Card):
                 self._text_shown = text
                 self.text.setPlainText(text)
                 self._explain(None)
+            self.sketch.fill()
         if part.net is not None:
             thick = list(dict.fromkeys(w.t for w in part.net.walls))
             shown = ", ".join(thick[:6]) + (" …" if len(thick) > 6 else "")
