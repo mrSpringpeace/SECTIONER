@@ -44,6 +44,8 @@ def path_label(name: str) -> str:
 def point_label(name: str) -> str:
     if name in _POINTS:
         return tr(_POINTS[name])
+    if ":" in name:
+        return tr("řídicí bod u uzlu {n}", n=name.partition(":")[0].removeprefix("n"))
     if name[:1] == "n" and name[1:].isdigit():
         return tr("uzel {n}", n=name[1:])
     edge, dot, where = name.rpartition(".")

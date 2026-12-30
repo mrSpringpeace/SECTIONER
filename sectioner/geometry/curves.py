@@ -15,6 +15,8 @@ from itertools import accumulate
 import numpy as np
 from scipy.special import ellipeinc
 
+from .bezier import Bezier
+
 Pt = tuple[float, float]
 Tol = Callable[[float], float]
 
@@ -339,8 +341,8 @@ class Ellipse:
         return float(w @ ((y - p[0]) * dz - (z - p[1]) * dy)) / 2     # tětiva z bodu p nepřispívá
 
 
-Curved = Arc | Ellipse
-Segment = Line | Arc | Ellipse
+Curved = Arc | Ellipse | Bezier
+Segment = Line | Arc | Ellipse | Bezier
 
 
 @dataclass(frozen=True)
@@ -385,14 +387,15 @@ class Edge(Track):
 
     Konec ``a`` je konec úseku obrysu a ``b`` jeho začátek, takže u nezrcadleného dílu vede
     ``along`` od ``a`` k ``b``. Jména konců patří materiálu a zrcadlením se nemění.
-    Úsečka platí pro polohování jako celá přímka, oblouk jako celá kružnice nebo elipsa.
+    Úsečka platí pro polohování jako celá přímka, oblouk jako celá kružnice nebo elipsa, spline
+    pokračuje za konci rovně.
     """
     seg: Segment
     mirrored: bool = False
 
     @property
     def closed(self) -> bool:                    # type: ignore[override]
-        return isinstance(self.seg, Curved) and abs(self.seg.sweep) > 2 * math.pi - 1e-9
+        return isinstance(self.seg, Arc | Ellipse) and abs(self.seg.sweep) > 2 * math.pi - 1e-9
 
     def flatten(self, tol: float) -> list[Pt]:
         return self.seg.flatten(tol)
@@ -432,7 +435,7 @@ class Edge(Track):
         return (out[1], -out[0]), out
 
     def _arc_axes(self, angle: float) -> tuple[Pt, Pt, float]:
-        """Osy v bodě oblouku a smysl osy ``along`` vůči směru proti hodinám."""
+        """Osy v bodě křivky a smysl osy ``along`` vůči růstu jejího parametru."""
         turn = 1.0 if self.seg.sweep >= 0 else -1.0
         ty, tz = self.seg.tangent_at(angle)
         along, out = self._axes((ty * turn, tz * turn))

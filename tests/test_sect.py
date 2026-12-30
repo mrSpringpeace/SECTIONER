@@ -41,7 +41,7 @@ def test_model_with_an_error_saves_without_the_outline(tmp_path):
 
 
 @pytest.mark.parametrize("content", [
-    "", "{", "[]", "{}", '{"format": "sect", "version": 1}', '{"format": "sect", "version": 3, "model": {}}',
+    "", "{", "[]", "{}", '{"format": "sect", "version": 1}', '{"format": "sect", "version": 4, "model": {}}',
     '{"format": "sect", "version": 1, "model": {"parts": [{"id": "a"}]}}',
     '{"format": "sect", "version": 1, "model": {"parts": 5}}',
     '{"format": "sect", "version": 1, "model": {"parts": [{"id":"a","name":"a","kind":"rect","dims":[1]}]}}',

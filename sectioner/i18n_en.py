@@ -40,10 +40,10 @@ EN: dict[str, str] = {
     "Klik položí díl · R otočí · M zrcadlí · číslo zadá vzdálenost · Alt vypne přichytávání · Esc zruší":
         "Click places the part · R rotates · M mirrors · type a number for the distance · "
         "Alt disables snapping · Esc cancels",
-    "Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · Enter uzavře · "
-    "Backspace vrátí uzel · Esc zruší":
-        "Click adds a node · A arc · type a number for the offset from the last node · Shift keeps direction · "
-        "Enter closes · Backspace removes a node · Esc cancels",
+    "Klik přidá uzel · A oblouk · S plynulá křivka · číslo zadá posun od posledního uzlu · Shift drží směr · "
+    "Enter uzavře · Backspace vrátí uzel · Esc zruší":
+        "Click adds a node · A arc · S smooth curve · type a number for the offset from the last node · "
+        "Shift keeps direction · Enter closes · Backspace removes a node · Esc cancels",
     "Klikněte bod, kterým oblouk prochází · A zpět na úsečku": "Click a point on the arc · A back to a line",
     "Klikněte konec oblouku": "Click the end of the arc",
     "Klobouk": "Hat",
@@ -159,10 +159,10 @@ EN: dict[str, str] = {
     "Statický moment plochy vedle osy z v těžišti.": "First moment of the area beside the centroidal z axis.",
     "Světlý": "Light",
     "Tažené profily": "Extruded profiles",
-    "Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · Delete smaže uzel · "
-    "Esc konec úprav":
+    "Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · "
+    "S na plynulou křivku · Delete smaže uzel · Esc konec úprav":
         "Drag moves a node · double-click on an edge inserts one · A turns the edge into an arc · "
-        "Delete removes a node · Esc ends editing",
+        "S into a smooth curve · Delete removes a node · Esc ends editing",
     "Tažený I": "Extruded I",
     "Tažený L": "Extruded L",
     "Tažený T": "Extruded T",
@@ -379,8 +379,10 @@ EN: dict[str, str] = {
     "Poloosa elipsy musí být větší než nula.": "A semi-axis of an ellipse must be greater than zero.",
     "Tloušťka musí být menší než nejmenší poloměr křivosti {r}.":
         "The thickness must be smaller than the tightest radius of curvature {r}.",
-    "oblouk se píše „arc y z r rádius“, „arc y z via y z“ nebo „arc y z ell a b úhel“.":
-        "an arc is written “arc y z r radius”, “arc y z via y z” or “arc y z ell a b angle”.",
+    "oblouk se píše „arc y z r rádius“, „arc y z via y z“ nebo „arc y z ell a b úhel“, "
+    "spline „arc y z bez y1 z1 y2 z2“.":
+        "an arc is written “arc y z r radius”, “arc y z via y z” or “arc y z ell a b angle”, "
+        "a spline “arc y z bez y1 z1 y2 z2”.",
     "Čára je na své zakřivení příliš tlustá.": "The line is too thick for its curvature.",
     "Čára s touto tloušťkou protíná sama sebe.": "With this thickness the line intersects itself.",
     "Uzavřená čára potřebuje aspoň tři uzly.": "A closed line needs at least three nodes.",
@@ -397,10 +399,11 @@ EN: dict[str, str] = {
     "hole – dál následuje díra": "hole – a hole follows",
     "Kde vůči nakreslené čáře leží materiál, při pohledu po směru kreslení.":
         "Where the material lies relative to the drawn line, looking in the drawing direction.",
-    "Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · Enter čáru "
-    "ukončí · klik na první uzel ji uzavře · Backspace vrátí uzel · Esc zruší":
-        "Click adds a node · A arc · a number enters the offset from the last node · Shift keeps direction · "
-        "Enter ends the line · click the first node to close it · Backspace removes a node · Esc cancels",
+    "Klik přidá uzel · A oblouk · S plynulá křivka · číslo zadá posun od posledního uzlu · Shift drží směr · "
+    "Enter čáru ukončí · klik na první uzel ji uzavře · Backspace vrátí uzel · Esc zruší":
+        "Click adds a node · A arc · S smooth curve · a number enters the offset from the last node · "
+        "Shift keeps direction · Enter ends the line · click the first node to close it · "
+        "Backspace removes a node · Esc cancels",
     "Kreslit čáru s tloušťkou": "Draw line with thickness",
     "Kus {n} v řadě není.": "Piece {n} is not in the array.",
     "Kus {n} řady „{name}“, na kterém kotví, v řadě není.":
@@ -454,4 +457,8 @@ EN: dict[str, str] = {
         "An array off an edge needs both the number of pieces and the pitch.",
     "Řada potřebuje počet nebo rozteč.": "An array needs the number of pieces or the pitch.",
     "Řada se na dráhu nevejde.": "The array does not fit on the path.",
+    "Klikejte body, kterými má plynulá křivka procházet · S zpět na úsečky · Enter ukončí":
+        "Click the points the smooth curve passes through · S back to straight lines · Enter finishes",
+    "řídicí bod u uzlu {n}": "control point at node {n}",
+    "Spline": "Spline",
 }

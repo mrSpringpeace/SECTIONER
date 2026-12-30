@@ -5,7 +5,7 @@ import math
 from collections.abc import Collection
 from dataclasses import replace
 
-from ..geometry.curves import Contour, Curved, Edge, Ellipse, Frame, Pt, Segment, Transform
+from ..geometry.curves import Bezier, Curved, Edge, Ellipse, Frame, Line, Path, Pt, Segment, Transform
 from ..i18n import tr
 from .array import explode, turned_direction
 from .document import (
@@ -327,29 +327,37 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
             _release(doc, replace(mixed, parts=dict(resolved.parts)), pid)
 
 
-def _as_nodes(contour: Contour, first: int) -> list[Node]:
-    """Uzly obrysu; úseky zkrácené na nulu se vynechají a oblouky nad půl kruhu rozdělí.
+def as_nodes(path: Path, first: int = 1) -> list[Node]:
+    """Uzly obrysu nebo otevřené čáry; úseky zkrácené na nulu se vynechají a oblouky nad půl kruhu rozdělí.
 
-    Rovnoběžku s elipsou nahradí krátké kruhové oblouky.
+    Rovnoběžku s elipsou nebo splinem nahradí krátké kruhové oblouky.
     """
     pieces: list[Segment] = []
-    for s in contour.segments:
+    for s in path.segments:
         if s.length < 1e-9:
             continue
-        most = math.pi / 16 if isinstance(s, Ellipse) and s.offset else math.pi
+        most = math.pi
+        if isinstance(s, Ellipse | Bezier) and s.offset:
+            most = math.pi / 16 if isinstance(s, Ellipse) else 1 / 32
         n = max(1, math.ceil(abs(s.sweep) / most - 1e-9)) if isinstance(s, Curved) else 1
         pieces += [replace(s, start=s.start + s.sweep * i / n, sweep=s.sweep / n) for i in range(n)] \
             if n > 1 else [s]
     out = []
     for i, s in enumerate(pieces):
-        before = pieces[i - 1]
+        before = pieces[i - 1] if i or path.closed else None
         arc = None
         if isinstance(before, Ellipse) and not before.offset:
             arc = ArcSpec(ell=(format_number(math.copysign(before.a, before.sweep)), format_number(before.b),
                                format_number(math.degrees(before.rotation))))
+        elif isinstance(before, Bezier) and not before.offset:
+            _, u, v, _ = before.control
+            arc = ArcSpec(bez=tuple(format_number(x) for x in (*u, *v)))
         elif isinstance(before, Curved):
             arc = ArcSpec(via=(format_number(before.mid[0]), format_number(before.mid[1])))
         out.append(Node(f"n{first + i}", f"e{first + i}", format_number(s.p[0]), format_number(s.p[1]), arc))
+    if out and not path.closed:                  # otevřená čára má o uzel víc než úseků
+        tail = as_nodes(Path((pieces[-1], Line(pieces[-1].q, pieces[-1].p)), True), first + len(out) - 1)[1]
+        out.append(tail)
     return out
 
 
@@ -361,7 +369,7 @@ def part_to_outline(doc: Document, resolved: Resolved, part_id: str) -> None:
     used = [n.id for loop in drawn.loops for n in loop] if drawn else []      # uzly čáry leží jinde než obrys
     first = 1 + max((int(i[1:]) for i in used if i[1:].isdigit()), default=0)
     for contour in built.shape.region.contours:
-        loops.append(_as_nodes(contour, first + sum(map(len, loops))))
+        loops.append(as_nodes(contour, first + sum(map(len, loops))))
     doc.parts[part_id].kind = OUTLINE
     doc.parts[part_id].dims = {}
     replace_outline(doc, resolved, part_id, Outline(loops))

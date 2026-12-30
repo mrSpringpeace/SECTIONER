@@ -263,7 +263,7 @@ def test_file_format():
     assert loads(text) == d and '"version": 2' in text
     plain = doc(part("s", "rect", b=2, h=10))
     assert '"version": 1' in dumps(plain, good(plain))
-    for a, b in (('"3": {', '"x": {'), ('"version": 2', '"version": 3'), ('"id": "s"', '"id": "s#2"')):
+    for a, b in (('"3": {', '"x": {'), ('"version": 2', '"version": 4'), ('"id": "s"', '"id": "s#2"')):
         with pytest.raises(SectError):
             loads(text.replace(a, b))
 

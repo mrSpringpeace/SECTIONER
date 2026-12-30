@@ -7,12 +7,23 @@ from collections.abc import Callable
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QPainterPath
 
-from ..geometry.curves import Edge, Pt
+from ..geometry.curves import Bezier, Edge, Pt
+from ..geometry.spline import through
 from ..i18n import tr
 from ..model.document import LINE, OUTLINE, Part, Placement
 from ..model.edit import all_dependents, replace_outline
 from ..model.expr import ExprError, evaluate
-from ..model.nodes import bend_edge, make_loop, move_node, remove_node, split_edge
+from ..model.nodes import (
+    bend_edge,
+    curve_edge,
+    handle_point,
+    handles,
+    make_loop,
+    move_handle,
+    move_node,
+    remove_node,
+    split_edge,
+)
 from ..model.outline import arc_through
 from ..model.shapes import ShapeError
 from .labels import point_label
@@ -30,6 +41,8 @@ class DrawTool(Tool):
         self.host = host
         self.line = line
         self.points: list[tuple[Pt, Pt | None]] = []
+        self.smooth: set[int] = set()            # pořadí uzlů, do kterých vede plynulá křivka
+        self._spline = False                     # další uzly se propojí plynule
         self._message = message or (lambda _text: None)
         self._arc = False
         self._via: Pt | None = None
@@ -43,11 +56,14 @@ class DrawTool(Tool):
             return tr("Klikněte bod, kterým oblouk prochází · A zpět na úsečku")
         if self._arc:
             return tr("Klikněte konec oblouku")
+        if self._spline:
+            return tr("Klikejte body, kterými má plynulá křivka procházet · S zpět na úsečky · Enter ukončí")
         if self.line:
-            return tr("Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · "
-                      "Enter čáru ukončí · klik na první uzel ji uzavře · Backspace vrátí uzel · Esc zruší")
-        return tr("Klik přidá uzel · A oblouk · číslo zadá posun od posledního uzlu · Shift drží směr · "
-                  "Enter uzavře · Backspace vrátí uzel · Esc zruší")
+            return tr("Klik přidá uzel · A oblouk · S plynulá křivka · číslo zadá posun od posledního uzlu · "
+                      "Shift drží směr · Enter čáru ukončí · klik na první uzel ji uzavře · "
+                      "Backspace vrátí uzel · Esc zruší")
+        return tr("Klik přidá uzel · A oblouk · S plynulá křivka · číslo zadá posun od posledního uzlu · "
+                  "Shift drží směr · Enter uzavře · Backspace vrátí uzel · Esc zruší")
 
     def _at(self, e: QMouseEvent) -> Pt:
         p = self.canvas.to_world(e.position())
@@ -85,6 +101,8 @@ class DrawTool(Tool):
         if self._arc and self._via is None and self.points:
             self._via = p
         elif not self.points or math.dist(p, self.points[-1][0]) > 1e-6:
+            if self._spline and self.points and not self._via:
+                self.smooth.add(len(self.points))
             self.points.append((p, self._via))
             self._arc, self._via = False, None
         self._pos = p
@@ -101,6 +119,8 @@ class DrawTool(Tool):
             self._take_back()
         elif k == Qt.Key.Key_A and self.points:
             self._arc, self._via = not self._arc, None
+        elif k == Qt.Key.Key_S:
+            self._spline, self._arc, self._via = not self._spline, False, None
         elif e.text() and e.text() in "0123456789-.," and self.points:
             self._entry = NumberEntry(self.canvas, ("Δy", "Δz"), ("0", "0"), "d1", e.text(), self._entry_done,
                                       self._typed)
@@ -147,6 +167,7 @@ class DrawTool(Tool):
             self._arc, self._via = False, None
         elif self.points:
             self.points.pop()
+            self.smooth.discard(len(self.points))
 
     def model_changed(self) -> None:
         host = self.session.document.parts.get(self.host) if self.host else None
@@ -166,7 +187,8 @@ class DrawTool(Tool):
         if not closed and len(points) < 2:
             self._message(tr("Čára potřebuje aspoň dva uzly."))
             return
-        if closed and len(points) < (2 if any(via for _, via in points) else 3):
+        curves = self._smoothed(points, closed)
+        if closed and len(points) < (2 if any(via for _, via in points) or curves else 3):
             self._message(tr("Uzavřená čára potřebuje aspoň tři uzly.") if self.line
                           else tr("Obrys potřebuje aspoň tři uzly."))
             return
@@ -175,14 +197,15 @@ class DrawTool(Tool):
             built, host = session.resolved.parts[self.host], self.host
             back = built.transform.inverse()
             local = [(back.apply(p), via and back.apply(via)) for p, via in points]
-            outline = make_loop(local, session.document.parts[host].outline)
+            curves = {i: c.transformed(back) for i, c in curves.items()}
+            outline = make_loop(local, session.document.parts[host].outline, curves=curves)
             error = session.change(tr("Díra"), lambda d: replace_outline(d, session.resolved, host, outline))
             new = host
         else:
             new = session.document.new_id()
             name, kind, dims = (tr("Čára"), LINE, {"t": "1"}) if self.line else (tr("Volný tvar"), OUTLINE, {})
             part = Part(new, session.document.new_name(name), kind, dims,
-                        placement=Placement(ref="origin"), outline=make_loop(points, closed=closed))
+                        placement=Placement(ref="origin"), outline=make_loop(points, closed=closed, curves=curves))
             error = session.change(tr("Vložení dílu"), lambda d: d.parts.__setitem__(new, part))
         if error:
             self._message(error)
@@ -192,15 +215,40 @@ class DrawTool(Tool):
         if self.line:
             self.canvas.placed.emit(new)         # tloušťka se zadává hned po nakreslení
 
+    def _smoothed(self, points: list[tuple[Pt, Pt | None]], closed: bool = False,
+                  smooth: set[int] | None = None) -> dict[int, Bezier]:
+        """Úseky plynulých křivek podle uzlu, do kterého vedou. Celý plynulý obrys se i uzavře plynule."""
+        n, out = len(points), {}
+        smooth = self.smooth if smooth is None else smooth
+        if closed and n > 2 and smooth >= set(range(1, n)):
+            rows = through([*(p for p, _ in points), points[0][0]])
+            return {(i + 1) % n: c for i, c in enumerate(rows)}
+        i = 1
+        while i < n:
+            last = i
+            while last < n and last in smooth:
+                last += 1
+            if last - i > 1:                     # dva body spojí úsečka
+                out |= dict(enumerate(through([p for p, _ in points[i - 1:last]]), i))
+            i = max(last, i + 1)
+        return out
+
     def paint(self, painter: QPainter) -> None:
         canvas = self.canvas
         path = QPainterPath()
         ahead = [] if self._arc and self._via is None else [(self._pos, self._via)]
         points = [*self.points, *ahead]
+        curves = self._smoothed(self.points)
+        if self._spline and self.points and math.dist(self._pos, self.points[-1][0]) > 1e-6:
+            curves = self._smoothed(points, smooth=self.smooth | {len(self.points)})
         for i, (p, via) in enumerate(points):
             q = canvas.to_screen(p)
             if i == 0:
                 path.moveTo(q)
+                continue
+            if i in curves:
+                for r in curves[i].flatten(0.2 / canvas.scale)[1:]:
+                    path.lineTo(canvas.to_screen(r))
                 continue
             if via:
                 try:
@@ -239,7 +287,7 @@ class NodeTool(Tool):
         self._refusal: str | None = None
         self._message = message or (lambda _text: None)
         self.hint = tr("Tažením posunete uzel · dvojklik na hranu vloží uzel · A přepne hranu na oblouk · "
-                       "Delete smaže uzel · Esc konec úprav")
+                       "S na plynulou křivku · Delete smaže uzel · Esc konec úprav")
 
     @property
     def _part(self):
@@ -249,7 +297,11 @@ class NodeTool(Tool):
         outline = self.session.document.parts[self.part_id].outline
         if outline is None:
             return {}
-        return {n.id: self._part.points[n.id] for loop in outline.loops for n in loop} if self._part else {}
+        if self._part is None:
+            return {}
+        out = {n.id: self._part.points[n.id] for loop in outline.loops for n in loop}
+        return out | {name: handle_point(self._part, name, edge) for name, (_, edge) in handles(outline).items()
+                      if edge in self._part.shape.curves}
 
     def _node_at(self, q: QPointF) -> str | None:
         near = [((self.canvas.to_screen(p) - q).manhattanLength(), n) for n, p in self._nodes().items()]
@@ -301,7 +353,8 @@ class NodeTool(Tool):
         p, _ = self.canvas.snap_point(self.canvas.to_world(e.position()), e.modifiers(), self._carried)
         base, node, pid = self._base, self.chosen, self.part_id
         local = base.parts[pid].transform.inverse().apply(p)
-        self._refusal = self.session.preview(lambda d: move_node(d, base, pid, node, local))
+        move = move_handle if ":" in node else move_node
+        self._refusal = self.session.preview(lambda d: move(d, base, pid, node, local))
 
     def release(self, e: QMouseEvent) -> None:
         if self._drag and self._refusal:
@@ -330,18 +383,20 @@ class NodeTool(Tool):
                 self.canvas.set_tool()
             return True
         if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            if node:
+            if node and ":" not in node:
                 self.chosen = None
                 self._message(self.session.change(tr("Smazání uzlu"),
                                                   lambda d: remove_node(d, res, pid, node)) or "")
             return True
-        if e.key() == Qt.Key.Key_A:
+        if e.key() in (Qt.Key.Key_A, Qt.Key.Key_S):
             edge = self._edge_at(QPointF(self.canvas.mapFromGlobal(self.canvas.cursor().pos())))
             if edge is None and node:
-                edge = next(n.edge for loop in self.session.document.parts[pid].outline.loops
-                            for n in loop if n.id == node)
+                outline = self.session.document.parts[pid].outline
+                edge = handles(outline)[node][1] if ":" in node else next(
+                    n.edge for loop in outline.loops for n in loop if n.id == node)
             if edge:
-                self._message(self.session.change(tr("Oblouk"), lambda d: bend_edge(d, res, pid, edge)) or "")
+                name, change = (tr("Oblouk"), bend_edge) if e.key() == Qt.Key.Key_A else (tr("Spline"), curve_edge)
+                self._message(self.session.change(name, lambda d: change(d, res, pid, edge)) or "")
             return True
         return False
 
@@ -361,10 +416,15 @@ class NodeTool(Tool):
         self.interrupt()
 
     def paint(self, painter: QPainter) -> None:
-        for name, p in self._nodes().items():
-            self.canvas.paint_handle(painter, p, name in (self._hover, self.chosen))
+        nodes = self._nodes()
+        painter.setPen(self.canvas.pen("chosen_line", 1, Qt.PenStyle.DotLine))
+        for name, (owner, _) in handles(self.session.document.parts[self.part_id].outline).items():
+            if name in nodes:
+                painter.drawLine(self.canvas.to_screen(nodes[owner]), self.canvas.to_screen(nodes[name]))
+        for name, p in nodes.items():
+            self.canvas.paint_handle(painter, p, name in (self._hover, self.chosen), round_=":" in name)
         named = self.chosen or self._hover
-        if named in self._nodes():
-            p = self._nodes()[named]
+        if named in nodes:
+            p = nodes[named]
             self.canvas.paint_label(painter, self.canvas.to_screen(p),
                                     f"{point_label(named)}   y {p[0]:.6g}   z {p[1]:.6g}")

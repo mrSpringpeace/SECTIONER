@@ -9,14 +9,15 @@ import shapely
 from shapely.geometry import Polygon
 
 from ..geometry.boolean import fine, to_polygon
-from ..geometry.curves import Arc, Chain, Contour, Edge, Ellipse, Line, Pt, Region, Segment, Transform
+from ..geometry.curves import Arc, Bezier, Chain, Contour, Edge, Ellipse, Line, Pt, Region, Segment, Transform
 from ..geometry.stroke import Step, StrokeError, offset_path
 from ..i18n import tr
 from .document import Outline
 from .shapes import BuiltShape, ShapeError
 
 # uzel s vyčíslenými souřadnicemi: jméno, jméno hrany, bod, průchozí bod, rádius, poloosy s natočením
-_Node = tuple[str, str, Pt, Pt | None, float | None, tuple[float, float, float] | None]
+# a řídicí body splinu
+_Node = tuple[str, str, Pt, Pt | None, float | None, tuple[float, float, float] | None, tuple[Pt, Pt] | None]
 
 
 def _arc_by_radius(p: Pt, q: Pt, r: float) -> Arc:
@@ -64,13 +65,15 @@ def arc_through(p: Pt, via: Pt, q: Pt) -> Arc:
 
 
 def _segment(p: Pt, node: _Node) -> Segment:
-    _, _, q, via, r, ell = node
+    _, _, q, via, r, ell, bez = node
     if math.dist(p, q) < 1e-9:
         raise ShapeError(tr("Dva sousední uzly leží na stejném místě."))
     if via is not None:
         return arc_through(p, via, q)
     if ell is not None:
         return _arc_by_ellipse(p, q, *ell)
+    if bez is not None:
+        return Bezier((p, *bez, q))
     return Line(p, q) if r is None else _arc_by_radius(p, q, r)
 
 
@@ -183,13 +186,16 @@ def _evaluated(outline: Outline, number: Callable[[str], float]) -> tuple[tuple[
     for nodes in outline.loops:
         loop: list[_Node] = []
         for n in nodes:
-            via = r = ell = None
+            via = r = ell = bez = None
             if n.arc and n.arc.via:
                 via = (number(n.arc.via[0]), number(n.arc.via[1]))
             elif n.arc and n.arc.ell:
                 ell = (number(n.arc.ell[0]), number(n.arc.ell[1]), number(n.arc.ell[2]))
+            elif n.arc and n.arc.bez:
+                y1, z1, y2, z2 = map(number, n.arc.bez)
+                bez = (y1, z1), (y2, z2)
             elif n.arc:
                 r = number(n.arc.r or "0")
-            loop.append((n.id, n.edge, (number(n.y), number(n.z)), via, r, ell))
+            loop.append((n.id, n.edge, (number(n.y), number(n.z)), via, r, ell, bez))
         loops.append(tuple(loop))
     return tuple(loops)

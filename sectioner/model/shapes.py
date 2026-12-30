@@ -14,7 +14,7 @@ from shapely.geometry import Polygon
 
 from ..calc.area import Moments, region_moments
 from ..geometry.boolean import to_polygon
-from ..geometry.curves import Arc, Chain, Contour, Curved, Edge, Ellipse, Line, Pt, Region, Segment
+from ..geometry.curves import Arc, Chain, Contour, Edge, Ellipse, Line, Pt, Region, Segment
 from ..i18n import tr
 
 
@@ -58,7 +58,7 @@ class BuiltShape:
         out: dict[str, Pt] = {"centroid": self.moments.centroid, **self.corners}
         for name, e in self.edges.items():
             out[f"{name}.a"], out[f"{name}.mid"], out[f"{name}.b"] = e.a, e.mid, e.b
-            if isinstance(e.seg, Curved):
+            if isinstance(e.seg, Arc | Ellipse):
                 out[f"{name}.center"] = e.seg.center
         return out
 

@@ -27,7 +27,7 @@ from ..model.resolve import Resolved
 from .beamer import beamer_section
 from .files import write_text
 
-VERSION = 2          # 2 přidává řady, čáry s tloušťkou a elipsy
+VERSION = 3          # 2 přidává řady, čáry s tloušťkou a elipsy, 3 spliny
 
 
 class SectError(ValueError):
@@ -46,11 +46,14 @@ def _compact(value: Any) -> Any:
 
 def _version(doc: Document) -> int:
     """Nejstarší verze formátu, která průřez popíše celý, aby ho otevřel i starší program."""
+    oldest = 1
     for p in doc.parts.values():
         nodes = [n for loop in p.outline.loops for n in loop] if p.outline else []
         if p.array or p.kind in (LINE, "ellipse") or any(n.arc and n.arc.ell for n in nodes):
-            return 2
-    return 1
+            oldest = max(oldest, 2)
+        if any(n.arc and n.arc.bez for n in nodes):
+            oldest = 3
+    return oldest
 
 
 def dumps(doc: Document, resolved: Resolved, joined: bool = True) -> str:
@@ -155,6 +158,11 @@ def _node(r: _Reader) -> Node:
             if len(values) != 3:
                 raise r.wrong(f"{a.where}.ell")
             arc = ArcSpec(ell=(values[0], values[1], values[2]))
+        elif "bez" in a.data:
+            points = a.texts("bez")
+            if len(points) != 4:
+                raise r.wrong(f"{a.where}.bez")
+            arc = ArcSpec(bez=(points[0], points[1], points[2], points[3]))
         else:
             arc = ArcSpec(via=a.pair("via")) if "via" in a.data else ArcSpec(r=a.text("r"))
     return Node(r.text("id"), r.text("edge"), r.text("y"), r.text("z"), arc)

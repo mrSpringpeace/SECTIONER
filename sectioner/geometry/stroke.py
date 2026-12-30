@@ -5,6 +5,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import replace
 
+from .bezier import Bezier
 from .curves import Ellipse, Line, Pt, Segment
 
 SHARP = math.radians(120)      # ostřejší zalomení se na vnějším rohu zkosí
@@ -17,7 +18,8 @@ class StrokeError(ValueError):
     """Rovnoběžka v dané vzdálenosti nejde sestavit."""
 
 
-def _tangent(s: Segment, at_end: bool) -> Pt:
+def tangent(s: Segment, at_end: bool) -> Pt:
+    """Směr úseku na jeho začátku nebo konci."""
     if isinstance(s, Line):
         return s.tangent
     y, z = s.tangent_at(s.start + s.sweep if at_end else s.start)
@@ -34,7 +36,7 @@ def _at(s: Segment, u: float) -> Pt:
 def _speed(s: Segment, u: float) -> Pt:
     if isinstance(s, Line):
         return (s.q[0] - s.p[0], s.q[1] - s.p[1])
-    if isinstance(s, Ellipse):
+    if isinstance(s, Ellipse | Bezier):
         y, z = s.slopes_at(s.start + s.sweep * u)
         return (float(y) * s.sweep, float(z) * s.sweep)
     y, z = s.tangent_at(s.start + s.sweep * u)
@@ -61,6 +63,10 @@ def shifted(s: Segment, d: float) -> Segment:
     out = -d if s.sweep > 0 else d
     if isinstance(s, Ellipse):
         if s.offset + out <= -s.tightest:
+            raise StrokeError
+        return replace(s, offset=s.offset + out)
+    if isinstance(s, Bezier):
+        if not s.allows(s.offset + out):
             raise StrokeError
         return replace(s, offset=s.offset + out)
     if s.radius + out <= 1e-9:
@@ -97,7 +103,7 @@ def offset_path(path: Sequence[Segment], closed: bool, d: float) -> list[Step]:
     fill: dict[int, list[Segment]] = {}
     for i in range(n if closed else n - 1):
         k = (i + 1) % n
-        (ay, az), (by, bz) = _tangent(path[i], True), _tangent(path[k], False)
+        (ay, az), (by, bz) = tangent(path[i], True), tangent(path[k], False)
         turn = math.atan2(ay * bz - az * by, ay * by + az * bz)
         if d == 0 or abs(turn) < SMOOTH:
             continue

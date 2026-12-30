@@ -149,3 +149,43 @@ def test_double_click_starts_editing(session, editing):
     session.undo()
     session.select([])
     assert editing.tool is editing._home
+
+
+def test_smooth_curve_through_clicks(session, canvas):
+    canvas.draw_outline()
+    for p in ((0, 0), (60, 0)):
+        click(canvas, p)
+    QTest.keyClick(canvas, KEY.Key_S)
+    for p in ((60, 20), (30, 35), (0, 20)):
+        click(canvas, p)
+    assert not canvas.grab().isNull()
+    QTest.keyClick(canvas, KEY.Key_Backspace)
+    click(canvas, (0, 20))
+    QTest.keyClick(canvas, KEY.Key_Return)
+    part = session.document.parts[session.selection[0]]
+    assert [bool(n.arc and n.arc.bez) for n in part.outline.loops[0]] == [False, False, True, True, True]
+    assert 1200 < session.properties.A < 1900
+
+
+def test_smooth_closed_outline(session, canvas):
+    canvas.draw_outline()
+    QTest.keyClick(canvas, KEY.Key_S)
+    for p in ((0, 0), (40, 0), (40, 40), (0, 40)):
+        click(canvas, p)
+    QTest.keyClick(canvas, KEY.Key_Return)
+    assert session.properties.A == pytest.approx(math.pi * 800, rel=0.03)      # skoro kruh opsaný čtverci
+
+
+def test_spline_handle_drag_and_key(session, canvas):
+    session.change("", lambda d: d.parts.__setitem__("a", outline_part("a", "0 0\n60 0\n60 30\n0 30")))
+    session.select(["a"])
+    canvas.edit_outline("a")
+    click(canvas, (60, 30))                     # vybraný uzel určí hranu, která z něj vychází
+    QTest.keyClick(canvas, KEY.Key_S)
+    assert session.properties.A == pytest.approx(1800)
+    drag_mouse(canvas, (40, 30), (40, 50))
+    drag_mouse(canvas, (20, 30), (20, 50))
+    assert not canvas.grab().isNull()
+    assert session.properties.A == pytest.approx(1800 + 20 * 60 / 2)
+    QTest.keyClick(canvas, KEY.Key_Delete)      # řídicí bod se smazat nedá
+    assert len(session.document.parts["a"].outline.loops[0]) == 4
