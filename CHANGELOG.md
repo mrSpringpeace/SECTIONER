@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0
+
+- Standalone Windows executable; `--check` lets a build verify itself
+- Manual in Czech and English inside the program (`F1`), with contents and search
+- Examples in the *File* menu
+- Unexpected errors are reported and logged instead of passing silently
+- Exact zeros for the product of inertia and centroid of symmetric sections
+- Constraint marks stay next to their edges
+- Wider results panel, program icon, licences of the libraries used
+
 ## 0.5.0
 
 - Dimensions and constraints between nodes and edges of outlines and lines with thickness: lengths, distances,
