@@ -34,7 +34,8 @@ Hotové průřezy otevře *Soubor → Příklady*: podélník s příložkami, v
 **Katalog** (`Ctrl+K`) obsahuje tažené profily podle norem AND10133, AND10134, AND10136, AND10137 a AND10138.
 Hledá se podle označení nebo rozměru. Vlastní profil uložíte přes *Tvar → Uložit profil do katalogu*.
 
-Každý tvar jde v kartě převést na volný obrys a dál upravovat po uzlech.
+Každý tvar jde v kartě převést na volný obrys a dál upravovat po uzlech. Čára a síť stěn tím ztratí střednici, krut se
+pak může počítat druhou metodou.
 
 ## Poloha a kotvení
 
@@ -45,14 +46,14 @@ nastaví sama, v kartě jde všechno zadat přesně.
 - **Natočení měřit od hrany** otáčí díl s hranou, na které leží.
 - Tlačítko se zaměřovačem ukáže vztažný bod nebo cíl přímo na plátně.
 - **Vlastní body** přidávají dílu další místa, za která jde chytit nebo ke kterým jde kotvit, třeba osu nýtu.
-- **Volný pohyb** díl odváže od ostatních a při tažení ho nepřichytává.
+- **Volný pohyb** díl odváže od ostatních a ostatní od něj a při tažení ho nepřichytává.
 
 Během tažení můžete napsat číslo a tím zadat přesnou vzdálenost, `Tab` přepíná mezi poli. `Alt` přichytávání na chvíli
 vypne, `Shift` drží směr.
 
 ## Parametry a výrazy
 
-Každé číselné pole přijme výraz: `2*t+1`, `h/2-r`, `sqrt(2)*10`. K dispozici jsou `+ - * / ^`, závorky, `sqrt`, `abs`,
+Rozměry, polohy a souřadnice přijmou výraz: `2*t+1`, `h/2-r`, `sqrt(2)*10`. K dispozici jsou `+ - * / ^`, závorky, `sqrt`, `abs`,
 `sin`, `cos`, `tan` (ve stupních) a `pi`. Desetinná čárka i tečka fungují stejně.
 
 Parametry se zakládají dole pod kartou dílu a mohou záviset jeden na druhém. Přejmenování parametru se promítne do všech
@@ -72,13 +73,17 @@ U čáry se zadává tloušťka a na které straně materiál leží. Velmi ostr
 Obrys je v kartě i jako **text**, jeden uzel na řádek. Dá se vložit ze schránky a potvrzuje se `Ctrl+Enter`.
 
 ```
-0 0
+0 0                        # uzel
 50 0
-arc 60 10 r 10          oblouk do bodu 60 10 s rádiusem 10, kladný zatáčí doleva
-arc 0 40 via 30 60      oblouk, který prochází bodem 30 60
-arc 90 0 ell 40 20 15   oblouk elipsy s poloosami 40 a 20 natočené o 15°
-arc 90 0 bez 60 0 80 5  plynulá křivka s řídicími body 60 0 a 80 5
-hole                    dál následuje díra
+arc 60 10 r 10             # oblouk do bodu 60 10, rádius 10, kladný zatáčí doleva
+arc 40 50 via 60 40        # oblouk, který prochází bodem 60 40
+arc 20 50 bez 35 52 25 52  # plynulá křivka s řídicími body 35 52 a 25 52
+arc 0 35 ell 20 15 0       # oblouk elipsy s poloosami 20 a 15 natočené o 0°
+hole                       # dál následuje díra
+20 10
+20 20
+30 20
+30 10
 ```
 
 ## Kóty a vazby
@@ -108,10 +113,11 @@ nebo vazbu. Vodorovná a svislá kóta mají v kartě vlastní tlačítka.
 | leží na | • | uzel a hrana |
 | pevný uzel | ■ | uzel |
 
-*Najít vazby v kresbě* doplní všechny vazby, které obrys už splňuje. **Po importu z CADu** je to nejrychlejší cesta:
+*Najít vazby v kresbě* doplní vodorovné, svislé, tečné, soustředné, rovnoběžné a kolmé hrany a stejné rádiusy, které
+obrys už má. **Po importu z CADu** je to nejrychlejší cesta:
 najděte vazby, přidejte kótu tloušťky a šířky a profil měňte čísly.
 
-- Dokud není žádný uzel pevný, stojí na místě první uzel obrysu.
+- Dokud obrys nic nedrží, ani pevný uzel, ani souřadnice zadaná výrazem, stojí na místě jeho první uzel.
 - Souřadnice zadaná výrazem je pevná a kóty ji nemění.
 - Kóta, která odporuje ostatním nebo z nich už plyne, se nepřidá a program napíše proč.
 - *Zbývá stupňů volnosti* říká, kolik nezávislých rozměrů ještě není určených.
@@ -139,9 +145,9 @@ spojené i volné díly.
 - Program najde roviny, ve kterých křivky leží. Kolmo k ose X je v průřezu vodorovně Y a svisle Z, kolmo k Y vodorovně
   X, kolmo k Z svisle Y. Souřadnice zůstanou z CADu, jde je i přesunout do počátku.
 - Uzavřené smyčky se vloží jako volné tvary i s dírami, otevřené jako čáry s tloušťkou.
-- Neuzavřený obrys se ukáže s velikostí mezery a spojí se až na pokyn. Mezera do 0,1 mm se zavře posunutím konce, větší
+- Konce do 0,002 mm od sebe jsou jeden bod. Větší mezera se ukáže s velikostí a spojí se až na pokyn. Mezera do 0,1 mm se zavře posunutím konce, větší
   přemostí úsečka.
-- Úsečky, kružnice a elipsy se převedou přesně, spliny s odchylkou do 0,001 mm.
+- Úsečky, kružnice a elipsy se převedou přesně, spliny se nahradí s přesností 0,001 mm.
 - Těleso se neřeže. Použije se rovina, ve které leží jeho hrany, třeba čelní plocha.
 
 **CATIA V5:** *Soubor → Uložit makro pro CATIA V5* uloží `SECTIONER.CATScript`. V CATII vyberte křivky řezu, skicu nebo
@@ -161,7 +167,7 @@ licenci na export IGES nebo STEP a původní díl nemění. Přímo v CATII zat�
 - Plocha a momenty sítě jsou součet stěn délka × tloušťka bez slučování překryvů, stejně jako v řešiči. Přepínač
   *skutečné plochy* v kartě překryvy sjednotí. Do BEAMERu jdou vždy skutečné plochy.
 - Pruty se převezmou, když soubor popisuje rozměry průřezu: PBARL, PBEAML, PTUBE a knihovní průřezy Abaqusu.
-- Co převzít nejde, dialog vypíše s počtem prvků a důvodem.
+- Co převzít nejde, dialog vypíše s počtem prvků a důvodem. Pružiny, spoje, tuhé a hmotné prvky vynechá bez hlášení.
 - Rovina procházející uzly sítě bere prvky ze strany menších souřadnic, každou skořepinu tedy jednou.
 - Prvek šikmý k rovině má v řezu svou skutečnou tloušťku, ne větší. Dialog na šikmý řez upozorní.
 - Tloušťka laminátu je součet vrstev; různou tuhost vrstev průřez nezohledňuje.
@@ -183,14 +189,14 @@ licenci na export IGES nebo STEP a původní díl nemění. Přímo v CATII zat�
 | yS, zS | střed smyku |
 | Asy, Asz | smykové plochy |
 | Wy, Wz, W1, W2 | pružné moduly pro krajní vlákna |
-| zh, zd, yl, yp | vzdálenosti krajních vláken od těžiště |
+| zh, zd, yl, yp | krajní vlákna měřená od těžiště, dolní a levé záporně |
 | Wpl | plastické moduly |
 | Sy, Sz | největší statické momenty |
 
 Dole v panelu jde zadat **vlastní osu** a získat momenty k ní. *Kopírovat* vloží tabulku do schránky pro Excel.
 
-**Spojené a volné díly.** Dva plechy 60 × 2 na sobě mají IT 313 mm⁴ jako volné a 1226 mm⁴ jako jeden kus. Nýtovaný spoj
-leží mezi tím, proto program ukazuje obě hodnoty.
+**Spojené a volné díly.** Dva plechy 60 × 2 na sobě mají IT 313 mm⁴ jako volné a 1226 mm⁴ jako jeden kus. Jsou to
+dvě idealizované meze, tuhost nýtů program nezná.
 
 **Metoda.** Plocha a momenty se integrují z přesných křivek. U operací a překrývajících se dílů z mnohoúhelníku
 s odchylkou do 0,001 mm. Krut a smyk se počítají konečnými prvky pro ν = 0. Dlouhé tenké stěny a sítě z řezu modelem se
@@ -206,15 +212,16 @@ Pod výsledky se vypisují místa, která stojí za kontrolu. Vyznačená jsou i
 | Hlášení | Co znamená |
 |---|---|
 | mezera | díly jsou od sebe do 0,1 mm, ale nedotýkají se; za dotyk se bere do 0,005 mm |
-| překryv | díly se pronikají, společná plocha se počítá jednou |
+| překryv | díly se pronikají, společná plocha se počítá jednou, kromě sítě se součtem stěn |
 | dotyk jen v bodě | díly se dotýkají jen v rohu, spojené nejsou |
 
-Tlačítkem *Je to záměr* se takové místo přijme a dál se nehlásí.
+Tlačítkem *Je to záměr* se takové místo přijme a mezi těmito dvěma díly se dál nic nehlásí. Porovnávají se jen různé
+díly, ne dva konce téže čáry.
 
 ## Soubory
 
-- **`.sect`** je čitelný JSON s celým zadáním i výsledným obrysem. Starší verze souborů se načtou, soubor z novější
-  verze programu se odmítne.
+- **`.sect`** je čitelný JSON s celým zadáním i výsledným obrysem. Starší verze souborů se načtou, novější
+  verze formátu se odmítne.
 - **BEAMER** načte `.sect` přímo. *Soubor → Uložit pro BEAMER* uloží jen výsledný obrys; volba pod tím
   rozhoduje, zda se dotýkající se díly uloží jako jedno těleso.
 - Díly jde kopírovat mezi okny přes schránku.
@@ -242,7 +249,7 @@ Tlačítkem *Je to záměr* se takové místo přijme a dál se nehlásí.
 ## Když něco nejde
 
 - **Místo výsledků jsou pomlčky.** Některý díl má chybu v zadání. V seznamu dílů je označený a jeho karta říká důvod.
-- **IT je „nespočteno“.** Najeďte na hodnotu myší. Obvykle díly netvoří jeden celek, pomůže zkontrolovat mezery.
+- **Střed smyku je „nespočteno“.** Najeďte na hodnotu myší. Obvykle díly netvoří jeden celek, zkontrolujte mezery.
 - **Díl nejde posunout myší.** Jeho poloha je zadaná výrazem, nebo je ukotvený k dílu, který se táhne s ním.
 - **Uzel se při tažení vrací.** Drží ho kóty a vazby. Smažte tu, která překáží.
 - **CATIA nic nepředala.** SECTIONER musí být spuštěný pod stejným uživatelem. Bez licence na export makro ohlásí chybu.

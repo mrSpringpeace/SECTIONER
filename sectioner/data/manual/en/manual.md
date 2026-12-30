@@ -35,7 +35,8 @@ The canvas is in the middle, the results on the right.
 The **catalogue** (`Ctrl+K`) has the extruded profiles of AND10133, AND10134, AND10136, AND10137 and AND10138.
 Search by code or by dimension. *Shape → Save profile to the catalogue* stores your own profile.
 
-Every shape can be converted to a free outline in its card and edited node by node.
+Every shape can be converted to a free outline in its card and edited node by node. Lines and wall networks lose their
+midlines by that, so their torsion may be computed by the other method.
 
 ## Position and anchoring
 
@@ -47,14 +48,14 @@ edge of another part. Dragging sets the anchor by itself, the card takes exact v
 - **Measure rotation from the edge** turns the part together with the edge it lies on.
 - The target button picks the reference point or the target on the canvas.
 - **Custom points** give a part more places to grab or to anchor to, such as a rivet axis.
-- **Free movement** releases the part from the others and keeps it from snapping.
+- **Free movement** releases the part from the others and the others from it, and keeps it from snapping.
 
 Type a number while dragging to give an exact distance; `Tab` switches fields. `Alt` disables snapping for the moment,
 `Shift` keeps the direction.
 
 ## Parameters and expressions
 
-Every numeric field accepts an expression: `2*t+1`, `h/2-r`, `sqrt(2)*10`. You can use `+ - * / ^`, parentheses,
+Dimensions, positions and coordinates accept expressions: `2*t+1`, `h/2-r`, `sqrt(2)*10`. You can use `+ - * / ^`, parentheses,
 `sqrt`, `abs`, `sin`, `cos`, `tan` (in degrees) and `pi`. A decimal comma and a decimal point both work.
 
 Parameters are created at the bottom below the part card and may depend on each other. Renaming a parameter updates all
@@ -75,13 +76,17 @@ The card also shows the outline as **text**, one node per line. You can paste it
 applies it.
 
 ```
-0 0
+0 0                        # node
 50 0
-arc 60 10 r 10          arc to 60 10 with radius 10, positive turns left
-arc 0 40 via 30 60      arc through the point 30 60
-arc 90 0 ell 40 20 15   arc of an ellipse with semi-axes 40 and 20 turned by 15°
-arc 90 0 bez 60 0 80 5  smooth curve with control points 60 0 and 80 5
-hole                    a hole follows
+arc 60 10 r 10             # arc to 60 10, radius 10, positive turns left
+arc 40 50 via 60 40        # arc through the point 60 40
+arc 20 50 bez 35 52 25 52  # smooth curve, control points 35 52 and 25 52
+arc 0 35 ell 20 15 0       # arc of an ellipse, semi-axes 20 and 15, turned by 0°
+hole                       # a hole follows
+20 10
+20 20
+30 20
+30 10
 ```
 
 ## Dimensions and constraints
@@ -111,10 +116,11 @@ the selected dimension or constraint. Horizontal and vertical dimensions have th
 | on edge | • | a node and an edge |
 | fixed node | ■ | a node |
 
-*Find constraints in the drawing* adds every constraint the outline already meets. **After a CAD import** this is the
+*Find constraints in the drawing* adds the horizontal, vertical, tangent, concentric, parallel and perpendicular edges
+and equal radii that the outline already has. **After a CAD import** this is the
 fastest way: find the constraints, dimension the thickness and the width, and change the profile by numbers.
 
-- While no node is fixed, the first node of the outline stays in place.
+- While nothing holds the outline, neither a fixed node nor an expression, its first node stays in place.
 - A coordinate given by an expression is fixed; dimensions do not change it.
 - A dimension that contradicts the others or already follows from them is refused with the reason.
 - *Degrees of freedom left* is the number of independent dimensions still open.
@@ -143,9 +149,9 @@ separate parts.
 - The program finds the planes in which the curves lie. Normal to X, the section has Y across and Z up; normal to Y it
   has X across; normal to Z it has Y up. CAD coordinates are kept, or can be moved to the origin.
 - Closed loops become free shapes with holes, open ones lines with thickness.
-- An open outline is shown with the size of its gap and is joined only on request. A gap up to 0.1 mm is closed by
+- Ends within 0.002 mm are one point. A larger gap is shown with its size and is joined only on request. A gap up to 0.1 mm is closed by
   moving the end, a larger one is bridged by a line.
-- Lines, circles and ellipses are converted exactly, splines within 0.001 mm.
+- Lines, circles and ellipses are converted exactly, splines are fitted to 0.001 mm.
 - Solids are not cut. The plane in which their edges lie is used, such as an end face.
 
 **CATIA V5:** *File → Save CATIA V5 macro* stores `SECTIONER.CATScript`. In CATIA, select the section curves, a
@@ -167,7 +173,8 @@ window. Export Femap models to Nastran first.
   The *real areas* switch in the card merges them. BEAMER always gets the real areas.
 - Beams are taken over when the file describes the dimensions of their section: PBARL, PBEAML, PTUBE and the Abaqus
   library sections.
-- Whatever cannot be taken over is listed with the number of elements and the reason.
+- Whatever cannot be taken over is listed with the number of elements and the reason. Springs, connectors, rigid and
+  mass elements are left out without a message.
 - A plane through mesh nodes takes the elements on the side of smaller coordinates, so every shell once.
 - An element oblique to the plane has its true thickness in the cut, not a larger one. The dialog warns about oblique
   cuts.
@@ -190,7 +197,7 @@ window. Export Femap models to Nastran first.
 | yS, zS | shear centre |
 | Asy, Asz | shear areas |
 | Wy, Wz, W1, W2 | elastic moduli for the extreme fibres |
-| zh, zd, yl, yp | distances of the extreme fibres from the centroid |
+| zh, zd, yl, yp | extreme fibres measured from the centroid, bottom and left negative |
 | Wpl | plastic moduli |
 | Sy, Sz | largest first moments of area |
 
@@ -198,7 +205,7 @@ The fields at the bottom take a **custom axis** and give the moments about it. *
 for Excel.
 
 **Joined and separate parts.** Two 60 × 2 sheets on top of each other have IT 313 mm⁴ when loose and 1226 mm⁴ as one
-piece. A riveted joint lies in between, so the program shows both values.
+piece. These are two idealized limits; the program does not know the stiffness of rivets.
 
 **Method.** Area and moments are integrated along the exact curves; for operations and overlapping parts from a polygon
 within 0.001 mm. Torsion and shear are computed by finite elements for ν = 0. Long thin walls and networks cut from a
@@ -215,15 +222,16 @@ Places worth checking are listed below the results and marked on the canvas.
 | Message | Meaning |
 |---|---|
 | gap | the parts are within 0.1 mm but do not touch; up to 0.005 mm counts as contact |
-| overlap | the parts intersect, the common area counts once |
+| overlap | the parts intersect, the common area counts once, except with a summed wall network |
 | contact in a single point | the parts touch only at a corner and are not joined |
 
-*Intended* accepts such a place and stops reporting it.
+*Intended* accepts such a place; nothing more is then reported between the two parts. Only different parts are compared,
+not two ends of the same line.
 
 ## Files
 
 - **`.sect`** is readable JSON with the whole definition and the resulting outline. Older versions of the format load, a
-  file from a newer version of the program is refused.
+  newer version of the format is refused.
 - **BEAMER** reads `.sect` directly. *File → Save for BEAMER* stores only the resulting outline; the option below it
   decides whether touching parts are saved as one body.
 - Parts can be copied between windows through the clipboard.
@@ -252,7 +260,7 @@ Places worth checking are listed below the results and marked on the canvas.
 
 - **Dashes instead of results.** A part has an error in its definition. It is marked in the list of parts and its card
   gives the reason.
-- **IT is “not computed”.** Hover over the value. Usually the parts do not form one body; check the gaps.
+- **The shear centre is “not computed”.** Hover over the value. Usually the parts do not form one body; check the gaps.
 - **A part does not move.** Its position is given by an expression, or it is anchored to a part that moves with it.
 - **A node jumps back while dragging.** Dimensions and constraints hold it. Delete the one in the way.
 - **CATIA passed nothing.** SECTIONER must run under the same user. Without an export licence the macro reports an error.

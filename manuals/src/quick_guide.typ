@@ -39,7 +39,7 @@ The results on the right follow every change. The radius of the toes is empty in
 + Click #ui("Rectangle"). The new part follows the cursor. Press #kbd("R") to turn it upright and bring it to the outside of the web. It snaps to the edge; a click puts it down.
 + In the card write the width b 30 and the height h `t1`. The field shows the value of the expression next to it.
 + Insert the second rectangle in the same way on the outside of the first strap, and give it the width 25 and the height 2.
-+ Set #ui("along, measure") of both straps to #ui("from the middle") and #ui("along") to 0, so that they are centred.
++ In the card of each strap set the #ui("reference point") to the middle of its bottom edge, #ui("along, measure") to #ui("from the middle"), and #ui("along"), #ui("out") and #ui("rotation °") to 0 with #ui("measure rotation from the edge") ticked. The straps are then centred and lie flat.
 
 The card now says that the strap is measured from an edge of the angle. This is an anchor, not only a position: when the part below changes, the strap moves with it.
 
@@ -54,7 +54,7 @@ Below the area are the moments of area about the centroid, the principal axes an
 - #ui("parts joined together"), IT = #val(a, "IT_joined", unit: "mm⁴"), treats the three parts as one body;
 - #ui("parts not joined"), ΣIT = #val(a, "IT_separate", unit: "mm⁴"), lets each part twist on its own.
 
-A riveted joint lies between the two. Which of them to use is your decision.
+They are two idealized limits. The program does not know the rivets, so how the real joint behaves is for you to assess.
 
 = The change
 
@@ -66,7 +66,7 @@ Write 5 instead of 3 into the parameter `t1`. The first strap grows, the second 
     [A [mm²]], val(a, "A", digits: 2), val(b, "A", digits: 2), [30 · 2 = 60 mm² more],
     [Iy [mm⁴]], val(a, "Iy"), val(b, "Iy"), [the strap is upright, so it adds to Iy as well],
     [Iz [mm⁴]], val(a, "Iz"), val(b, "Iz"), [the outer strap lies farther from the centroid],
-    [IT [mm⁴]], val(a, "IT_joined"), val(b, "IT_joined"), [grows with the third power of the joined thickness],
+    [IT [mm⁴]], val(a, "IT_joined"), val(b, "IT_joined"), [the joined section is thicker],
     [ΣIT [mm⁴]], val(a, "IT_separate"), val(b, "IT_separate"), [only the first strap changed],
   ),
   caption: [The section before and after the change of one parameter.],
@@ -88,7 +88,7 @@ If the gap is meant to be there, press #ui("Intended") and the message disappear
 
 - #path("File", "Save") writes a `.sect` file with all parts, anchors, expressions and parameters.
 - #ui("Copy") above the results puts the table on the clipboard for a spreadsheet.
-- BEAMER opens the `.sect` file directly. #path("File", "Save for BEAMER") writes only the resulting outline.
+- BEAMER opens the `.sect` file directly and computes the properties again from its outline. #path("File", "Save for BEAMER") writes only that outline.
 
 = Where to go next
 

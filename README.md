@@ -4,8 +4,8 @@
 </h1>
 
 **Desktop application for the properties of built-up cross-sections.** Compose stringers, spar caps and fuselage
-segments from profiles, sheets and freely drawn shapes, and read their area, moments, principal axes, torsion constant
-and shear centre while you drag.
+segments from profiles, sheets and freely drawn shapes. Area, moments and principal axes follow while you drag; torsion
+and the shear centre are computed when you let go.
 
 Python · PySide6 · NumPy · SciPy · Shapely · Open CASCADE.
 
@@ -35,7 +35,7 @@ Current release: **1.0.1** · **[⬇ Download SECTIONER for Windows (.exe)](http
 - **Shapes** — rectangle, circle, ellipse, round and rectangular tube, sharp angle, bent L, U, Z and hat, extruded L, T,
   U, Z and I with fillets, free outlines with arcs, smooth curves and holes, and skins drawn as a line with a thickness.
 - **Catalogue** — 330 extruded profiles of AND10133, AND10134, AND10136, AND10137 and AND10138, plus your own.
-- **Parameters and expressions** — every number field accepts an expression such as `2*t + 1`.
+- **Parameters and expressions** — dimensions, positions and coordinates accept expressions such as `2*t + 1`.
 - **Dimensions and constraints** — drive an outline by dimensions. The program finds the horizontal, tangent, parallel
   or concentric edges in an existing drawing by itself.
 - **Arrays** — stiffeners along an edge or a whole skin, by count or pitch; single pieces can be shifted or omitted.
@@ -47,7 +47,7 @@ Current release: **1.0.1** · **[⬇ Download SECTIONER for Windows (.exe)](http
   and for loose parts, warping constant, shear centre, shear areas and moments about any axis.
 - **Honest about problems** — gaps, overlaps and point contacts are listed and marked. A value that cannot be computed
   is shown as *not computed* with the reason, never as an estimate.
-- **BEAMER** reads the `.sect` files directly.
+- **BEAMER** reads the outline from `.sect` files directly and computes its own properties from it.
 - **English and Czech** user interface, light, grey and dark theme.
 
 ## Download
@@ -83,10 +83,11 @@ section from STEP and a fuselage section from Nastran.
 
 ## How it works
 
-Area and moments are integrated along the exact curves. Torsion, the shear centre and the shear areas are solved by
-finite elements on six-node triangles, on successively finer meshes until the result settles. Long thin walls are
-solved along their midlines by the theory of Bredt, which the heading of the results states. A riveted joint lies
-between a solid body and loose parts, so the program shows the torsion constant for both.
+Area and moments are integrated along the exact curves, or from polygons within 0.001 mm where parts overlap or take
+part in an operation. Torsion, the shear centre and the shear areas are solved by finite elements on six-node triangles,
+on successively finer meshes until the result settles. Long thin walls are solved along their midlines, which the heading
+of the results states. The torsion constant is given for two idealized limits, parts joined into one body and loose
+parts; the stiffness of rivets is not modelled.
 
 | Case | By hand | SECTIONER |
 |---|---:|---:|

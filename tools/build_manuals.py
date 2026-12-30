@@ -83,6 +83,12 @@ def sections() -> dict[str, Callable[[], object]]:
         d.parameters |= parameters
         return d
 
+    def cell() -> Document:
+        """Jen potah a podlaha vany."""
+        d = shipped("fuselage_tub.sect")
+        d.parts = {i: d.parts[i] for i in ("p1", "p2")}
+        return d
+
     def folded(t: str) -> Document:
         """Ohýbaný profil U: nakreslený obrys, nalezené vazby a kóty s parametry."""
         channel = Part("p1", "Channel", "outline", placement=Placement(ref="origin"),
@@ -115,8 +121,8 @@ def sections() -> dict[str, Callable[[], object]]:
     def skin() -> Document:
         d = ring()
         net = next(p for p in d.parts.values() if p.net)
-        main = net.net.walls[0].t if net.net.walls[0].t == "t101" else "t101"
-        net.net.walls = [w for w in net.net.walls if w.t == main]
+        net.net.walls = [w for w in net.net.walls if w.t == "t101"]
+        assert net.net.walls
         return doc(net, **d.parameters)
 
     return {
@@ -138,6 +144,7 @@ def sections() -> dict[str, Callable[[], object]]:
         "bar": lambda: doc(part("a", "rect", b=10, h=30)),
         "stringer": lambda: shipped("stringer.sect"), "stringer_5": lambda: shipped("stringer.sect", t1="5"),
         "tub": lambda: shipped("fuselage_tub.sect"), "tub_2": lambda: shipped("fuselage_tub.sect", t="2"),
+        "tub_cell": cell,
         "folded": lambda: folded("2"), "folded_3": lambda: folded("3"),
         "wing": lambda: wing(0.0), "wing_core": lambda: wing(0.06), "ring": ring, "ring_skin": skin,
     }
@@ -198,7 +205,7 @@ def take_pictures() -> None:
     app = QApplication([])
     app.setStyle("Fusion")
     for font in ("segoeui", "seguisb", "segoeuib", "seguisym", "consola"):
-        QFontDatabase.addApplicationFont(f"C:/Windows/Fonts/{font}.ttf")
+        QFontDatabase.addApplicationFont(str(Path(os.environ["SYSTEMROOT"], "Fonts", f"{font}.ttf")))
     app.setFont("Segoe UI")
 
     def settle(seconds: float = 0.25) -> None:

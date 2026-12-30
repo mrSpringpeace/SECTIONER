@@ -7,6 +7,8 @@ import re
 from importlib.metadata import distribution
 from pathlib import Path
 
+import shapely
+
 ROOT = Path(__file__).parent.parent
 FILE = ROOT / "THIRD_PARTY_LICENSES.txt"
 RULE = "=" * 78
@@ -21,11 +23,11 @@ under its own license; the full texts follow the list.
 
 Component | License | Source
 --- | --- | ---
-Qt {qt} (Core, Gui, Widgets) | LGPL-3.0 | https://download.qt.io/official_releases/qt/
-PySide6 and Shiboken6 {qt} | LGPL-3.0 | https://download.qt.io/official_releases/QtForPython/pyside6/
-Open CASCADE Technology {occt} | LGPL-2.1 with the Open CASCADE exception | https://github.com/Open-Cascade-SAS/OCCT
+Qt {qt} (Core, Gui, Widgets) | LGPL-3.0 | https://download.qt.io/official_releases/qt/{qt_minor}/{qt}/single/
+PySide6 and Shiboken6 {qt} | LGPL-3.0 | https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-{qt}-src/
+Open CASCADE Technology {occt} | LGPL-2.1 with the Open CASCADE exception | https://github.com/Open-Cascade-SAS/OCCT/tree/{occt_tag}
 OCP bindings (cadquery-ocp-novtk, with the libraries in its notices below) {ocp} | Apache-2.0 | https://github.com/CadQuery/OCP
-GEOS (used by Shapely) | LGPL-2.1 | https://download.osgeo.org/geos/
+GEOS {geos} (used by Shapely) | LGPL-2.1 | https://download.osgeo.org/geos/geos-{geos}.tar.bz2
 Python 3.12 (with OpenSSL, libffi, bzip2 and others) | PSF-2.0 and others | https://www.python.org
 NumPy (with OpenBLAS) {numpy} | BSD-3-Clause and others | https://numpy.org
 SciPy (with OpenBLAS) {scipy} | BSD-3-Clause and others | https://scipy.org
@@ -36,7 +38,8 @@ Microsoft Visual C++ runtime | Microsoft Distributable Code terms | https://visu
 LIBRARIES UNDER THE GNU LGPL
 
 SECTIONER uses Qt, PySide6 and Shiboken6, Open CASCADE Technology and, through
-Shapely, the GEOS library. They are unmodified, are used as separate shared
+Shapely, the GEOS library. They are taken unchanged from the PySide6,
+cadquery-ocp-novtk and Shapely packages on PyPI, are used as separate shared
 libraries (DLL files) and are covered by the GNU Lesser General Public License.
 Copyright (C) The Qt Company Ltd. and other contributors; OPEN CASCADE SAS;
 GEOS: copyright (C) its contributors.
@@ -45,8 +48,9 @@ You may replace these libraries with your own modified versions, and you may
 reverse engineer SECTIONER to debug such changes. The complete source code of
 SECTIONER and the instructions for building the executable are in its
 repository (BUILD_EXECUTABLE.md), so the program can be run from source or built
-again with another version of the libraries. Their source code is available from
-the addresses above.
+again with another version of the libraries. The source code of the versions used
+is at the addresses above; the build recipe and the patch that the OCP project
+applies to OCCT are named in its build manifest below.
 
 The PyInstaller bootloader exception permits distributing the packed program
 under any terms.
@@ -75,7 +79,9 @@ def main() -> None:
     def version(name: str) -> str:
         return distribution(name).version
     ocp = version("cadquery-ocp-novtk")
-    head = HEAD.format(qt=version("PySide6_Essentials"), ocp=ocp, occt=".".join(ocp.split(".")[:3]),
+    qt, occt = version("PySide6_Essentials"), ".".join(ocp.split(".")[:3])
+    head = HEAD.format(qt=qt, qt_minor=qt.rpartition(".")[0], ocp=ocp, occt=occt,
+                       occt_tag="V" + occt.replace(".", "_"), geos=shapely.geos_version_string.partition("-")[0],
                        **{n: version(n) for n in ("numpy", "scipy", "shapely", "pyinstaller")})
     texts = {k: v.strip("\n") for k, v in sections(FILE.read_text(encoding="utf-8")).items() if k.startswith(KEPT)}
     if len(texts) != len(KEPT):

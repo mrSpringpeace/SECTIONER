@@ -12,7 +12,7 @@
 - Manual in Czech and English inside the program (`F1`), with contents and search
 - Examples in the *File* menu
 - Unexpected errors are reported and logged instead of passing silently
-- Exact zeros for the product of inertia and centroid of symmetric sections
+- Rounding noise in the product of inertia and centroid of symmetric sections is shown as zero
 - Constraint marks stay next to their edges
 - Wider results panel, program icon, licences of the libraries used
 
@@ -32,7 +32,7 @@
   described sections, includes, coordinate systems, parts and instances
 - Elements that cannot be taken over are listed with their count and the reason
 - Wall network: a part made of nodes and walls, summed as length × thickness like in the solver or merged
-  to real areas; its torsion comes straight from the network
+  to real areas; the torsion of a summed network comes straight from its walls
 - Property thicknesses become parameters
 - Rectangular tube
 - Thin extruded profiles are analysed by midlines as well

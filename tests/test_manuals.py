@@ -11,6 +11,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import build_manuals  # noqa: E402
 
+from sectioner.calc.area import section_properties  # noqa: E402
+from sectioner.io.text import parse_outline  # noqa: E402
+from sectioner.model.document import Document, Part, Placement  # noqa: E402
+from sectioner.model.resolve import resolve  # noqa: E402
+
 TEXTS = [build_manuals.SOURCES / f"{name}.typ" for name in build_manuals.MANUALS]
 
 
@@ -46,7 +51,7 @@ def test_stored_manuals_belong_to_their_sources():
 HAND = [
     ("beam", "A", 504, 1e-8), ("beam", "cz", 12880 / 504, 1e-8), ("beam", "Iy", 656768 - 12880**2 / 504, 1e-8),
     ("beam", "Wpl_y", 11752, 1e-8), ("beam", "z_sc", 2 + 56 * 21333 / 93333, 2e-3),
-    ("plates", "IT_joined", 1226.2, 1e-3), ("plates", "IT_separate", 313.28, 1e-3),
+    ("plates", "IT_joined", 1226.21876, 1e-3), ("plates", "IT_separate", 313.27735, 1e-3),
     ("holes", "Iz", 72000 - 2 * (4 * 125 / 12 + 8000), 1e-8),
     ("angle", "I1", 73365.33, 1e-6), ("angle", "I2", 18796.91, 1e-6),
     ("channel", "y_sc", -18.75, 1e-6), ("channel", "Iw", 91.1458e6, 1e-5),
@@ -55,6 +60,7 @@ HAND = [
     ("half_circle", "cz", -1200 / math.pi, 1e-5), ("half_circle", "z_sc", -2400 / math.pi, 1e-5),
     ("quick", "A", 440.566, 1e-5), ("stringer", "A", 300.566 + 140 + 55.336, 1e-5),
     ("wing", "A", 2200 + 144 * math.pi, 1e-5), ("wing", "Iy", 55 * 40**3 / 12 + math.pi * 12**4 / 4, 1e-5),
+    ("tub_cell", "IT_joined", 4 * 482167**2 / 2234.1, 5e-3),
     ("ring_skin", "A", 6275.2 * 1.2, 1e-4), ("ring_skin", "IT_joined", 7.473e9, 1e-3),
     ("tube", "IT_joined", 4 * math.pi * 200**3 + 3200 * math.pi / 3, 1e-4),
     ("bar", "IT_joined", 7899.51, 1e-3), ("disc", "IT_joined", 5000 * math.pi, 5e-3),
@@ -64,3 +70,16 @@ HAND = [
 @pytest.mark.parametrize(("run", "key", "value", "rel"), HAND)
 def test_hand_calculations_agree(run, key, value, rel, facts):
     assert facts["runs"][run][key] == pytest.approx(value, rel=rel)
+
+
+SAMPLES = [build_manuals.SOURCES / "user_guide.typ",
+           *(ROOT / "sectioner" / "data" / "manual" / lang / "manual.md" for lang in ("cs", "en"))]
+
+
+@pytest.mark.parametrize("path", SAMPLES, ids=["pdf", "cs", "en"])
+def test_outline_sample_can_be_pasted(path):
+    """Ukázka zápisu obrysu textem je platný obrys i s vysvětlivkami."""
+    sample, = [s for s in re.findall(r"```\n(.*?)```", path.read_text(encoding="utf-8"), re.S) if "arc" in s]
+    part = Part("a", "a", "outline", placement=Placement(ref="origin"), outline=parse_outline(sample))
+    resolved = resolve(Document(parts={"a": part}))
+    assert resolved.errors == {} and section_properties(resolved).A == pytest.approx(2877.13, abs=0.1)
