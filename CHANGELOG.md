@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- Dimensions and constraints between nodes and edges of outlines and lines with thickness: lengths, distances,
+  angles, radii, horizontal, vertical, parallel, perpendicular, tangent, equal, concentric, on edge, fixed
+- Finds the constraints an imported outline already has, so that it can be driven by a few dimensions
+- Dimensions are drawn on the canvas and edited in place; values accept expressions and parameters
+- Conflicting and redundant constraints are refused with the reason; remaining degrees of freedom are shown
+- Selection of several nodes and edges while editing an outline
+- `.sect` version 5 for files with constraints; older versions still load
+
 ## 0.4.0
 
 - Plane cut through a Nastran or Abaqus model: shells with offsets, tapered thickness and laminates, beams with

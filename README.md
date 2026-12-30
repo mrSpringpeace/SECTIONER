@@ -8,10 +8,12 @@ co jde poskládat z profilů, plechů a volně kreslených tvarů. *(English sum
 ## Co umí
 
 - **Tvary:** obdélník, kruh, trubka kruhová i čtyřhranná, elipsa, úhelník s ostrými rohy, ohýbané L, U, Z
-  a klobouk, tažené L, T, U, Z a I se zaoblenými kouty, volný obrys s oblouky, spliny a dírami. Katalog 330 tažených profilů podle norem AND10133 až AND10138, do kterého
-  jde přidat vlastní.
+  a klobouk, tažené L, T, U, Z a I se zaoblenými kouty, volný obrys s oblouky, spliny a dírami. Katalog
+  330 tažených profilů podle norem AND10133 až AND10138, do kterého jde přidat vlastní.
 - **Čára s tloušťkou:** potah nebo plech se nakreslí jako čára z úseček, oblouků a splinů a dostane tloušťku.
 - **Import z CADu:** křivky řezu ze STEP a IGES, z CATIE V5 i přímo z otevřeného dílu. Zůstanou upravitelné.
+- **Kóty a vazby:** volný obrys i naimportovaný profil jde řídit kótami. Program si v něm sám najde svislé,
+  rovnoběžné nebo tečné hrany, pak stačí přepsat číslo.
 - **Řez konečněprvkovým modelem:** ze vstupního souboru Nastranu nebo Abaqusu, skořepiny i pruty.
 - **Řada:** výztuhy rozmístěné podél hrany nebo celé strany potahu podle počtu nebo rozteče. Jednotlivý kus jde
   posunout, vynechat nebo osamostatnit.
@@ -75,6 +77,21 @@ Makro potřebuje licenci na export IGES nebo STEP a původní díl nemění. Př
 - Prvek šikmý k rovině má v řezu svou skutečnou tloušťku, ne větší. Dialog na šikmý řez upozorní.
 - Tloušťka laminátu je součet vrstev; různou tuhost vrstev průřez nezohledňuje.
 
+## Kóty a vazby
+
+Dvojklik na volný tvar nebo čáru otevře úpravu uzlů. Klik vybere uzel, hranu nebo střed oblouku (křížek), další
+se přidají s `Ctrl`.
+
+- `D` přidá kótu podle výběru: délku hrany, vzdálenost dvou uzlů, vzdálenost od úsečky, úhel dvou úseček nebo rádius.
+  Hodnota se píše rovnou na plátně a přijme i výraz s parametry. Dvojklik na kótu ji otevře znovu.
+- Ostatní vazby jsou v kartě dílu: vodorovně, svisle, rovnoběžně, kolmo, tečně, stejně, soustředně, leží na a pevný
+  uzel. Na plátně je mají značky H, V, ∥, ⊥, T, =, ◎, • a ■.
+- *Najít vazby v kresbě* doplní naráz všechny, které obrys už splňuje. Hodí se po importu z CADu: pak stačí pár kót
+  a tloušťka nebo šířka profilu jde změnit jedním číslem.
+- Dokud není žádný uzel pevný, stojí první uzel obrysu. Souřadnice zadaná výrazem se nemění.
+- Vazba, která odporuje ostatním nebo z nich už plyne, se nepřidá a program napíše proč. Karta ukazuje, kolik stupňů
+  volnosti zbývá.
+
 ## Ovládání
 
 | | |
@@ -89,6 +106,7 @@ Makro potřebuje licenci na export IGES nebo STEP a původní díl nemění. Př
 | `Ctrl+Shift+L` | kreslení čáry s tloušťkou, `Enter` ji ukončí, klik na první uzel uzavře |
 | klik na kus řady | vybere ho pro posun, vynechání nebo osamostatnění; tažení posune celou řadu |
 | dvojklik na výsledek operace | vybere díl uvnitř, na obrys úprava uzlů |
+| `D` při úpravě uzlů | kóta podle vybraných uzlů a hran |
 | `Ctrl+D` | zdvojí vybrané objekty |
 | pravé tlačítko | nabídka úprav, i *Volný pohyb*: objekt se odváže od ostatních a nepřichytává se |
 | `Ctrl+K` | katalog |
@@ -105,7 +123,7 @@ Testy: `python -m pip install -r requirements-dev.txt` a `python -m pytest`.
 Section properties of built-up cross-sections, aimed at aircraft structures. Parts are dragged onto each
 other and stay anchored to the edge or point they were dropped on; every dimension accepts an expression.
 Includes bent and extruded profiles, the AND10133–AND10138 extrusion catalogue, free outlines, lines
-with thickness, STEP and IGES import, a CATIA V5 macro, plane cuts through Nastran and Abaqus shell and beam
+with thickness, dimensions and geometric constraints on outlines, STEP and IGES import, a CATIA V5 macro, plane cuts through Nastran and Abaqus shell and beam
 models, arrays of stiffeners along a skin, boolean operations, torsion and shear-centre analysis by finite
 elements or wall midlines, and export to BEAMER. The interface switches to English in
 *Zobrazení → Jazyk / Language*. Verify all results independently before use.
