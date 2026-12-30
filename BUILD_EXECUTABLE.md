@@ -36,7 +36,13 @@ It goes through the window, the torsion process, STEP and Nastran reading, the c
 `ok` or `FAILED` for each. The exit code is 0 when everything works. Then start the program normally from another
 folder.
 
-## 4. Publish
+## 4. Rebuild the manuals
+
+`python tools/build_manuals.py` runs the program for the numbers and pictures and typesets `manuals/src` into the PDF
+files in `manuals`. It needs `pip install typst`; the program itself does not. The version is printed in the manuals,
+so rebuild them after every change of it; a test compares them with their sources.
+
+## 5. Publish
 
 Attach `LICENSE` and `THIRD_PARTY_LICENSES.txt` to the release next to the `.exe`. The LGPL libraries (Qt, PySide6,
 Open CASCADE, GEOS) require their license to go with the program; the same files are also inside the executable.

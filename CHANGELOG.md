@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- The program starts in English; Czech stays in *View → Jazyk / Language*
+- Part names of the shipped examples follow the language of the program
+- Four manuals in English as PDF: Quick Guide, User Guide, Worked Examples, Theory Manual
+
 ## 1.0.0
 
 - Standalone Windows executable; `--check` lets a build verify itself

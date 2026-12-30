@@ -1,41 +1,64 @@
-# SECTIONER
+<h1>
+  <img src="sectioner/data/icon.png" alt="" width="44" valign="middle">
+  SECTIONER
+</h1>
 
-Průřezové charakteristiky složených průřezů: podélníky s příložkami, pásnice, výřezy trupu a cokoli,
-co jde poskládat z profilů, plechů a volně kreslených tvarů. *(English summary below.)*
+**Desktop application for the properties of built-up cross-sections.** Compose stringers, spar caps and fuselage
+segments from profiles, sheets and freely drawn shapes, and read their area, moments, principal axes, torsion constant
+and shear centre while you drag.
 
-![Okno programu](docs/images/window.png)
+Python · PySide6 · NumPy · SciPy · Shapely · Open CASCADE.
 
-## Co umí
+Current release: **1.0.1** · **[⬇ Download SECTIONER for Windows (.exe)](https://github.com/mrSpringpeace/SECTIONER/releases/latest)**
 
-- **Tvary:** obdélník, kruh, trubka kruhová i čtyřhranná, elipsa, úhelník s ostrými rohy, ohýbané L, U, Z
-  a klobouk, tažené L, T, U, Z a I se zaoblenými kouty, volný obrys s oblouky, spliny a dírami. Katalog
-  330 tažených profilů podle norem AND10133 až AND10138, do kterého jde přidat vlastní.
-- **Čára s tloušťkou:** potah nebo plech se nakreslí jako čára z úseček, oblouků a splinů a dostane tloušťku.
-- **Import z CADu:** křivky řezu ze STEP a IGES, z CATIE V5 i přímo z otevřeného dílu. Zůstanou upravitelné.
-- **Kóty a vazby:** volný obrys i naimportovaný profil jde řídit kótami. Program si v něm sám najde svislé,
-  rovnoběžné nebo tečné hrany, pak stačí přepsat číslo.
-- **Řez konečněprvkovým modelem:** ze vstupního souboru Nastranu nebo Abaqusu, skořepiny i pruty.
-- **Řada:** výztuhy rozmístěné podél hrany nebo celé strany potahu podle počtu nebo rozteče. Jednotlivý kus jde
-  posunout, vynechat nebo osamostatnit.
-- **Skládání:** díl se myší přitáhne na hranu nebo bod jiného dílu a zůstane na něm ukotvený. Změna tloušťky
-  příložky posune všechno, co na ní leží. Měřit jde od počátku, od bodu, od hrany i od těžiště.
-- **Výrazy a parametry:** každé číselné pole přijme výraz, třeba `2*t+1`.
-- **Operace:** sjednocení, odečtení a průnik, kdykoli rozložitelné zpět na díly. Výsledek jde posouvat a otáčet
-  jako celek.
-- **Výsledky:** plocha, těžiště, momenty, hlavní osy, pružné a plastické moduly, moment tuhosti v krutu pro
-  spojené i volné díly, výsečový moment, střed smyku a smykové plochy, momenty k libovolné ose. Krut se počítá
-  konečnými prvky, tenkostěnné průřezy po střednicích stěn; panel výsledků to uvádí.
-- **Kontrola:** program hlásí mezery, překryvy a dotyky jen v bodě.
-- **Soubory:** `.sect` je čitelný JSON. Přímo ho načte [BEAMER](https://github.com/mrSpringpeace/BEAMER).
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/qHYEwrkfWm)
 
-Osa y míří vodorovně doprava, z svisle nahoru, rozměry jsou v milimetrech.
+> ⚠️ This repository is **read-only**. Issues are welcome, but external pull requests are not accepted at this time.
+>
+> 💬 Questions, feedback or ideas? Join the [Discord server](https://discord.gg/qHYEwrkfWm), shared with
+> [BEAMER](https://github.com/mrSpringpeace/BEAMER).
 
-## Spuštění
+![SECTIONER – a stringer with straps: the card of the selected part, the canvas with the principal axes and the results](docs/images/window.png)
 
-**EXE:** `SECTIONER_vX.Y.Z.exe` nic neinstaluje a nepotřebuje Python, stačí ho zkopírovat a spustit. Jak ho sestavit,
-popisuje [BUILD_EXECUTABLE.md](BUILD_EXECUTABLE.md).
+> ### ⚠️ Disclaimer
+>
+> SECTIONER is an **engineering aid**, not a certified design tool. It is provided **as is**, without any warranty (see
+> [LICENSE](LICENSE)). Results may contain errors. **Always verify any result with an independent method** before using
+> it in design, analysis or certification.
 
-**Ze zdrojového kódu** je potřeba Python 3.11 nebo novější:
+---
+
+## Features
+
+- **Parts that stay together** — drag a part to an edge or a point of another one and it stays anchored there. Make a
+  strap thicker and everything on top of it moves.
+- **Shapes** — rectangle, circle, ellipse, round and rectangular tube, sharp angle, bent L, U, Z and hat, extruded L, T,
+  U, Z and I with fillets, free outlines with arcs, smooth curves and holes, and skins drawn as a line with a thickness.
+- **Catalogue** — 330 extruded profiles of AND10133, AND10134, AND10136, AND10137 and AND10138, plus your own.
+- **Parameters and expressions** — every number field accepts an expression such as `2*t + 1`.
+- **Dimensions and constraints** — drive an outline by dimensions. The program finds the horizontal, tangent, parallel
+  or concentric edges in an existing drawing by itself.
+- **Arrays** — stiffeners along an edge or a whole skin, by count or pitch; single pieces can be shifted or omitted.
+- **Union, difference, intersection** — the result behaves as one part and can be split again at any time.
+- **CAD import** — section curves from STEP and IGES as editable outlines, and a macro that sends curves from CATIA V5.
+  The macro has not been tried in CATIA itself yet.
+- **Cut through a Nastran or Abaqus model** — shells with offsets and laminates, and beams with a described section.
+- **Results** — area, centroid, moments of area, principal axes, elastic and plastic moduli, torsion constant for joined
+  and for loose parts, warping constant, shear centre, shear areas and moments about any axis.
+- **Honest about problems** — gaps, overlaps and point contacts are listed and marked. A value that cannot be computed
+  is shown as *not computed* with the reason, never as an estimate.
+- **BEAMER** reads the `.sect` files directly.
+- **English and Czech** user interface, light, grey and dark theme.
+
+## Download
+
+`SECTIONER_vX.Y.Z.exe` on the [releases page](https://github.com/mrSpringpeace/SECTIONER/releases/latest) is a single
+file and needs neither Python nor an installation. It is not signed, so Windows SmartScreen may warn at the first
+start: choose *More info → Run anyway*. GitHub shows the SHA-256 digest of the file next to it.
+
+## Running from source
+
+Python 3.11 or newer on Windows:
 
 ```
 py -3 -m venv .venv
@@ -43,34 +66,49 @@ py -3 -m venv .venv
 SECTIONER.bat
 ```
 
-Příklady jsou i v nabídce *Soubor → Příklady*: podélník se třemi příložkami `examples/stringer.sect`, vana trupu s podlahou a výztuhami
-`examples/fuselage_tub.sect`, řez profilem křídla k importu `examples/wing_section.stp` a úsek trupu pro Nastran
-`examples/fuselage_section.bdf`.
+[BUILD_EXECUTABLE.md](BUILD_EXECUTABLE.md) describes how to build the `.exe`.
 
-## Manuál
+## Documentation
 
-Celý popis ovládání, výpočtu a formátů je v [manuálu](sectioner/data/manual/cs/manual.md). V programu ho otevře `F1`.
+| Manual | Contents |
+|---|---|
+| [Quick Guide](manuals/SECTIONER_1_Quick_Guide.pdf) | one riveted section from the first part to the result |
+| [User Guide](manuals/SECTIONER_2_User_Guide.pdf) | every part of the program and its fields |
+| [Worked Examples](manuals/SECTIONER_3_Worked_Examples.pdf) | twelve sections with hand calculations |
+| [Theory Manual](manuals/SECTIONER_4_Theory_Manual.pdf) | equations, methods, limits and verification |
 
-Makro pro CATII V5 zatím nebylo vyzkoušené přímo v CATII.
+A shorter manual is inside the program under `F1`, in [English](sectioner/data/manual/en/manual.md) and in
+[Czech](sectioner/data/manual/cs/manual.md). *File → Examples* opens a stringer with straps, a fuselage tub, a wing
+section from STEP and a fuselage section from Nastran.
 
-## Ověření
+## How it works
 
-Výsledky před použitím ověřte nezávislým výpočtem. Program je zdarma a bez záruky.
+Area and moments are integrated along the exact curves. Torsion, the shear centre and the shear areas are solved by
+finite elements on six-node triangles, on successively finer meshes until the result settles. Long thin walls are
+solved along their midlines by the theory of Bredt, which the heading of the results states. A riveted joint lies
+between a solid body and loose parts, so the program shows the torsion constant for both.
 
-Testy: `python -m pip install -r requirements-dev.txt` a `python -m pytest`.
+| Case | By hand | SECTIONER |
+|---|---:|---:|
+| I section from three plates, *Iy* | 327 612 mm⁴ | 327 612 mm⁴ |
+| the same, plastic modulus *Wpl,y* | 11 752 mm³ | 11 752 mm³ |
+| two plates 60 × 2 as one body, *IT* | 1226.2 mm⁴ | 1226.3 mm⁴ |
+| two loose plates 60 × 2, *IT* | 313.3 mm⁴ | 313.3 mm⁴ |
+| channel 100 × 50 × 1, shear centre behind the web | 18.75 mm | 18.75 mm |
+| the same, warping constant *Iω* | 91.15 · 10⁶ mm⁶ | 91.15 · 10⁶ mm⁶ |
+| closed box 100 × 60 × 1, *IT* | 450 107 mm⁴ | 450 107 mm⁴ |
+| circle of diameter 20, *IT* | 15 708 mm⁴ | 15 658 mm⁴ |
 
-## English
+More cases are in the Theory Manual.
 
-Section properties of built-up cross-sections, aimed at aircraft structures. Parts are dragged onto each
-other and stay anchored to the edge or point they were dropped on; every dimension accepts an expression.
-Includes bent and extruded profiles, the AND10133–AND10138 extrusion catalogue, free outlines, lines
-with thickness, dimensions and geometric constraints on outlines, STEP and IGES import, a CATIA V5 macro,
-plane cuts through Nastran and Abaqus shell and beam models, arrays of stiffeners along a skin, boolean
-operations, torsion and shear-centre analysis by finite elements or wall midlines, and export to BEAMER.
-The interface switches to English in *Zobrazení → Jazyk / Language*. See the
-[manual](sectioner/data/manual/en/manual.md) and [how to build the executable](BUILD_EXECUTABLE.md).
-Verify all results independently before use.
+## Tests
 
-## Licence
+```
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
+```
 
-Viz [LICENSE](LICENSE). Knihovny v EXE mají vlastní licence, viz [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). The libraries in the executable keep their own licenses, listed in
+[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
