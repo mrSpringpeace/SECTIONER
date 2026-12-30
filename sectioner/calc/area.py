@@ -231,6 +231,11 @@ def _safe(value: float, distance: float) -> float:
     return value / abs(distance) if abs(distance) > 1e-12 else 0.0
 
 
+def _without_noise(value: float, scale: float) -> float:
+    """Nula tam, kde po odečtení velkých čísel zbylo jen zaokrouhlení."""
+    return 0.0 if abs(value) <= 1e-12 * scale else value
+
+
 def section_properties(resolved: Resolved, full: bool = True) -> SectionProperties | None:
     """Veličiny průřezu, nebo None, když je prázdný nebo má zadání chybu.
 
@@ -285,10 +290,10 @@ def section_properties(resolved: Resolved, full: bool = True) -> SectionProperti
     elif full:
         length = sum(asm.parts[n[0]].region.perimeter if len(n) == 1 and n[0] in asm.parts else s.length
                      for n, s in zip(asm.clusters, solids, strict=True))
-    A = c.A
+    A, size = c.A, max(z_top - z_bot, y_right - y_left)
     return SectionProperties(
-        A=A, cy=cy, cz=cz, perimeter=length,
-        Iy=c.Iyy, Iz=c.Izz, Iyz=c.Iyz, Ip=c.Iyy + c.Izz, I1=I1, I2=I2, alpha=alpha,
+        A=A, cy=_without_noise(cy, size), cz=_without_noise(cz, size), perimeter=length,
+        Iy=c.Iyy, Iz=c.Izz, Iyz=_without_noise(c.Iyz, c.Iyy + c.Izz), Ip=c.Iyy + c.Izz, I1=I1, I2=I2, alpha=alpha,
         iy=math.sqrt(c.Iyy / A), iz=math.sqrt(c.Izz / A), i1=math.sqrt(I1 / A), i2=math.sqrt(I2 / A),
         z_top=z_top, z_bot=z_bot, y_left=y_left, y_right=y_right,
         e1_pos=e1p, e1_neg=e1n, e2_pos=e2p, e2_neg=e2n,
@@ -304,4 +309,4 @@ def moments_about(p: SectionProperties, y: float, z: float, angle: float = 0.0) 
     """Momenty (Iy, Iz, Iyz) k osám v bodě (y, z) natočeným o ``angle`` [°]."""
     Iyy, Izz, Iyz = Moments(p.A, p.cy, p.cz, p.Iy, p.Iz, p.Iyz).about(y, z)
     m = Moments(p.A, 0.0, 0.0, Iyy, Izz, Iyz).transformed(Transform(-math.radians(angle)))
-    return m.Iyy, m.Izz, m.Iyz
+    return m.Iyy, m.Izz, _without_noise(m.Iyz, m.Iyy + m.Izz)

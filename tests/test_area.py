@@ -98,3 +98,11 @@ def test_two_hundred_parts_are_fast():
     t = time.perf_counter()
     section_properties(resolve(d))
     assert time.perf_counter() - t < 0.2
+
+
+def test_symmetric_section_has_exact_zeros():
+    """Zaokrouhlení po odečtení velkých čísel se nesmí tvářit jako výsledek."""
+    p = props(part("a", "rect", at(0.1, 0), b=333.3, h=7.7), part("b", "rect", at(0.1, 77.7), b=0.9, h=147.7),
+              part("c", "rect", at(0.1, -77.7), b=0.9, h=147.7))
+    assert p.Iyz == 0 and p.cz == 0 and p.cy == pytest.approx(0.1)
+    assert moments_about(p, p.cy, 0.0)[2] == 0
