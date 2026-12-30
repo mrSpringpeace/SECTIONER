@@ -1,0 +1,9 @@
+# Versions the released executable is built with. After a change run tools/update_licenses.py.
+cadquery-ocp-novtk==8.0.1.2.0
+cadquery-ocp-proxy==8.0.1.2.0
+numpy==2.6.0
+PySide6_Essentials==6.12.1
+scipy==1.18.1
+shapely==2.2.0
+shiboken6==6.12.1
+pyinstaller==6.22.3
