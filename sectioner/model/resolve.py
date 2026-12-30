@@ -11,12 +11,12 @@ import shapely
 from shapely.geometry import Polygon
 
 from ..calc.area import Moments
-from ..geometry.curves import Edge, Frame, Pt, Region, Transform
+from ..geometry.curves import Chain, Edge, Frame, Pt, Region, Segment, Track, Transform
 from ..i18n import tr
 from .assembly import Assembly
-from .document import OUTLINE, Document, ModelError, Part, Placement
+from .document import LINE, OUTLINE, Document, ModelError, Part, Placement
 from .expr import ExprError, evaluate, names_in
-from .outline import build_outline
+from .outline import build_line, build_outline
 from .shapes import BuiltShape, ShapeError, build_shape
 
 LIMIT = 1e7          # největší rozměr nebo vzdálenost [mm]
@@ -48,6 +48,19 @@ class ResolvedPart:
     @cached_property
     def edges(self) -> dict[str, Edge]:
         return {name: e.transformed(self.transform) for name, e in self.shape.edges.items()}
+
+    @cached_property
+    def paths(self) -> dict[str, Chain]:
+        return {name: c.transformed(self.transform) for name, c in self.shape.paths.items()}
+
+    @property
+    def tracks(self) -> dict[str, Track]:
+        """Hrany a celé strany, tedy vše, na co jde kotvit a podél čeho měřit."""
+        return {**self.edges, **self.paths}
+
+    @cached_property
+    def walls(self) -> list[tuple[Segment, float]]:
+        return [(s.transformed(self.transform), t) for s, t in self.shape.walls]
 
     @cached_property
     def points(self) -> dict[str, Pt]:
@@ -123,6 +136,9 @@ def build_local(part: Part, values: dict[str, float]) -> tuple[BuiltShape, dict[
     dims = tuple((k, _number(t, values, k)) for k, t in sorted(part.dims.items()) if t.strip())
     if part.kind == OUTLINE:
         shape = build_outline(part.outline, lambda text: _number(text, values, tr("uzel")))
+    elif part.kind == LINE:
+        shape = build_line(part.outline, part.side, dict(dims).get("t"),
+                           lambda text: _number(text, values, tr("uzel")))
     else:
         shape = _cached_shape(part.kind, dims)
     if not shape.moments.A > MIN_THICKNESS / 2 * shape.region.perimeter:
@@ -147,13 +163,13 @@ def anchor_frame(doc: Document, out: Resolved, p: Placement, d1: float) -> Frame
         if p.target.part in doc.parts:
             raise ModelError(tr("Díl „{name}“, na kterém kotví, má chybu.", name=doc.label(p.target.part)))
         raise ModelError(tr("Díl, na kterém kotví, neexistuje."))
-    known = target.points if p.kind == "point" else target.edges
+    known = target.points if p.kind == "point" else target.tracks
     if p.target.name not in known:
         raise ModelError(tr("Na dílu „{part}“ není „{name}“.", part=doc.label(target.id), name=p.target.name))
     if p.kind == "point":
         y, z = target.points[p.target.name]
         return Frame((y + d1, z), (1.0, 0.0), (0.0, 1.0))
-    return target.edges[p.target.name].frame(p.datum, d1)
+    return target.tracks[p.target.name].frame(p.datum, d1)
 
 
 def locate(doc: Document, out: Resolved, part: Part, points: dict[str, Pt]) -> Transform:

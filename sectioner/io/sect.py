@@ -83,8 +83,8 @@ class _Reader:
             raise self.wrong(f"{self.where}.{key}")
         return value
 
-    def flag(self, key: str) -> bool:
-        value = self.data.get(key, False)
+    def flag(self, key: str, default: bool = False) -> bool:
+        value = self.data.get(key, default)
         if not isinstance(value, bool):
             raise self.wrong(f"{self.where}.{key}")
         return value
@@ -158,7 +158,7 @@ def _outline(r: _Reader | None) -> Outline | None:
     names = [x for loop in loops for n in loop for x in (n.id, n.edge)]
     if len(set(names)) != len(names):
         raise r.wrong(f"{r.where}.loops")
-    return Outline(loops)
+    return Outline(loops, r.flag("closed", True))
 
 
 def _part(r: _Reader) -> Part:
@@ -166,7 +166,8 @@ def _part(r: _Reader) -> Part:
     return Part(r.text("id"), r.text("name"), r.text("kind"),
                 {k: dims.text(k) for k in dims.data} if dims else {}, _placement(r.child("placement")),
                 [CustomPoint(p.text("name"), p.text("base", "centroid"), p.text("dy", "0"), p.text("dz", "0"))
-                 for p in r.readers("points")], _outline(r.child("outline")), r.flag("free"))
+                 for p in r.readers("points")], _outline(r.child("outline")), r.flag("free"),
+                r.choice("side", ("mid", "left", "right"), "mid"))
 
 
 def _by_key(items: list[tuple[str, Any]], where: str) -> dict[str, Any]:

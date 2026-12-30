@@ -14,7 +14,7 @@ from shapely.geometry import Polygon
 
 from ..calc.area import Moments, region_moments
 from ..geometry.boolean import to_polygon
-from ..geometry.curves import Arc, Contour, Curved, Edge, Ellipse, Line, Pt, Region, Segment
+from ..geometry.curves import Arc, Chain, Contour, Curved, Edge, Ellipse, Line, Pt, Region, Segment
 from ..i18n import tr
 
 
@@ -39,6 +39,9 @@ class BuiltShape:
     region: Region
     edges: dict[str, Edge]
     corners: dict[str, Pt] = field(default_factory=dict)
+    paths: dict[str, Chain] = field(default_factory=dict)    # celé strany čáry
+    curves: dict[str, Segment] = field(default_factory=dict)  # nakreslené úseky volného tvaru nebo čáry
+    walls: tuple[tuple[Segment, float], ...] = ()    # střednice s tloušťkou; prázdné = není známá
 
     @cached_property
     def moments(self) -> Moments:
@@ -118,6 +121,23 @@ def _outline(vertices: list[_V], corners: dict[str, Pt] | None = None) -> BuiltS
     return BuiltShape(Region(Contour(tuple(segments))), edges, corners or {})
 
 
+def _midline(t: float, r: float, *points: Pt) -> tuple[tuple[Segment, float], ...]:
+    """Střednice ohýbaného profilu z rohů střednice; ohyby mají střední rádius ``r + t/2``."""
+    walls: list[tuple[Segment, float]] = []
+    start, middle = points[0], r + t / 2
+    for p, v, q in zip(points, points[1:], points[2:], strict=False):
+        a, b = math.dist(p, v), math.dist(v, q)
+        (uy, uz), (wy, wz) = ((v[0] - p[0]) / a, (v[1] - p[1]) / a), ((q[0] - v[0]) / b, (q[1] - v[1]) / b)
+        turn = math.atan2(uy * wz - uz * wy, uy * wy + uz * wz)
+        trim, side = middle * math.tan(abs(turn) / 2), math.copysign(1.0, turn)
+        end = (v[0] - uy * trim, v[1] - uz * trim)
+        center = (end[0] - uz * middle * side, end[1] + uy * middle * side)
+        walls += [(Line(start, end), t),
+                  (Arc(center, middle, math.atan2(uz, uy) - side * math.pi / 2, turn), t)]
+        start = (v[0] + wy * trim, v[1] + wz * trim)
+    return (*walls, (Line(start, points[-1]), t))
+
+
 def _need(condition: bool, dim: str, message: str) -> None:
     if not condition:
         raise ShapeError(message, dim)
@@ -136,8 +156,10 @@ def _toe(d: dict[str, float], *thicknesses: float) -> float:
 
 def _rect(d):
     y, z = d["b"] / 2, d["h"] / 2
-    return _outline([_V(-y, -z, "bottom"), _V(y, -z, "right"), _V(y, z, "top"), _V(-y, z, "left")],
+    shape = _outline([_V(-y, -z, "bottom"), _V(y, -z, "right"), _V(y, z, "top"), _V(-y, z, "left")],
                     {"corner_bl": (-y, -z), "corner_br": (y, -z), "corner_tr": (y, z), "corner_tl": (-y, z)})
+    long = Line((-y, 0.0), (y, 0.0)) if y >= z else Line((0.0, -z), (0.0, z))
+    return replace(shape, walls=((long, 2 * min(y, z)),))
 
 
 def _round(r: float, bore: float) -> BuiltShape:
@@ -147,7 +169,8 @@ def _round(r: float, bore: float) -> BuiltShape:
         inner = Arc((0.0, 0.0), bore, 0.0, -2 * math.pi)
         edges["bore"], holes = Edge(inner), (Contour((inner,)),)
     return BuiltShape(Region(Contour((rim,)), holes), edges,
-                      {"right": (r, 0.0), "top": (0.0, r), "left": (-r, 0.0), "bottom": (0.0, -r)})
+                      {"right": (r, 0.0), "top": (0.0, r), "left": (-r, 0.0), "bottom": (0.0, -r)},
+                      walls=((Arc((0.0, 0.0), (r + bore) / 2, 0.0, 2 * math.pi), r - bore),) if bore > 0 else ())
 
 
 def _circle(d):
@@ -168,8 +191,9 @@ def _ellipse(d):
                                              r=f"{rim.tightest:.4g}"))
         inner = replace(rim, sweep=-2 * math.pi, offset=-d["t"])
         edges["bore"], holes = Edge(inner), (Contour((inner,)),)
+    walls = ((replace(rim, offset=-d["t"] / 2), d["t"]),) if "t" in d else ()
     return BuiltShape(Region(Contour((rim,)), holes), edges,
-                      {"right": (y, 0.0), "top": (0.0, z), "left": (-y, 0.0), "bottom": (0.0, -z)})
+                      {"right": (y, 0.0), "top": (0.0, z), "left": (-y, 0.0), "bottom": (0.0, -z)}, walls=walls)
 
 
 def _angle(d):
@@ -177,10 +201,11 @@ def _angle(d):
     tf = d.get("tf", t)
     _need(b > t, "b", _too_small("b"))
     _need(h > tf, "h", _too_small("h"))
-    return _outline([
+    shape = _outline([
         _V(0, 0, "flange_out"), _V(b, 0, "flange_end"), _V(b, tf, "flange_in"),
         _V(t, tf, "web_in"), _V(t, h, "web_end"), _V(0, h, "web_out"),
     ], {"heel": (0, 0), "tip_h": (b, 0), "tip_v": (0, h)})
+    return replace(shape, walls=((Line((b, tf / 2), (t / 2, tf / 2)), tf), (Line((t / 2, tf / 2), (t / 2, h)), t)))
 
 
 def _ext_l(d):
@@ -259,10 +284,11 @@ def _bent_l(d):
     h, b, t, r = d["h"], d["b"], d["t"], d["r"]
     _need(b > t, "b", _too_small("b"))
     _need(h > t, "h", _too_small("h"))
-    return _outline([
+    shape = _outline([
         _V(0, 0, "flange_out", "bend_out", r + t, "r"), _V(b, 0, "flange_end"), _V(b, t, "flange_in"),
         _V(t, t, "web_in", "bend_in", r, "r"), _V(t, h, "web_end"), _V(0, h, "web_out"),
     ], {"heel": (0, 0), "tip_h": (b, 0), "tip_v": (0, h)})
+    return replace(shape, walls=_midline(t, r, (b, t / 2), (t / 2, t / 2), (t / 2, h)))
 
 
 def _bent_u(d):
@@ -270,12 +296,13 @@ def _bent_u(d):
     _need(bb > t, "b_bot", _too_small("b_bot"))
     _need(bt > t, "b_top", _too_small("b_top"))
     _need(h > 2 * t, "h", _too_small("h"))
-    return _outline([
+    shape = _outline([
         _V(0, 0, "bottom_out", "bend_out_bottom", r + t, "r"), _V(bb, 0, "bottom_end"),
         _V(bb, t, "bottom_in"), _V(t, t, "web_in", "bend_in_bottom", r, "r"),
         _V(t, h - t, "top_in", "bend_in_top", r, "r"), _V(bt, h - t, "top_end"), _V(bt, h, "top_out"),
         _V(0, h, "web_out", "bend_out_top", r + t, "r"),
     ], {"heel_bottom": (0, 0), "heel_top": (0, h), "tip_bottom": (bb, 0), "tip_top": (bt, h)})
+    return replace(shape, walls=_midline(t, r, (bb, t / 2), (t / 2, t / 2), (t / 2, h - t / 2), (bt, h - t / 2)))
 
 
 def _bent_z(d):
@@ -284,12 +311,13 @@ def _bent_z(d):
     _need(right > s, "b_bot", _too_small("b_bot"))
     _need(left < -s, "b_top", _too_small("b_top"))
     _need(h > t, "h", _too_small("h"))
-    return _outline([
+    shape = _outline([
         _V(-s, -h, "bottom_out", "bend_out_bottom", r + t, "r"), _V(right, -h, "bottom_end"),
         _V(right, t - h, "bottom_in"), _V(s, t - h, "web_r", "bend_in_bottom", r, "r"),
         _V(s, h, "top_out", "bend_out_top", r + t, "r"), _V(left, h, "top_end"),
         _V(left, h - t, "top_in"), _V(-s, h - t, "web_l", "bend_in_top", r, "r"),
     ], {"heel_bottom": (-s, -h), "heel_top": (s, h), "tip_bottom": (right, -h), "tip_top": (left, h)})
+    return replace(shape, walls=_midline(t, r, (right, s - h), (0.0, s - h), (0.0, h - s), (left, h - s)))
 
 
 def _bent_hat(d):
@@ -300,13 +328,16 @@ def _bent_hat(d):
     _need(d["b_lip"] > t, "b_lip", _too_small("b_lip"))
     _need(h > t, "h", _too_small("h"))
     big = r + t
-    return _outline([
+    shape = _outline([
         _V(i, 0, "lip_out_r", "lip_bend_out_r", big, "r"), _V(e, 0, "lip_end_r"), _V(e, t, "lip_in_r"),
         _V(w, t, "web_out_r", "lip_bend_in_r", r, "r"), _V(w, h, "top_out", "top_bend_out_r", big, "r"),
         _V(-w, h, "web_out_l", "top_bend_out_l", big, "r"), _V(-w, t, "lip_in_l", "lip_bend_in_l", r, "r"),
         _V(-e, t, "lip_end_l"), _V(-e, 0, "lip_out_l"), _V(-i, 0, "web_in_l", "lip_bend_out_l", big, "r"),
         _V(-i, h - t, "top_in", "top_bend_in_l", r, "r"), _V(i, h - t, "web_in_r", "top_bend_in_r", r, "r"),
     ], {"base": (0, 0), "top": (0, h), "lip_tip_l": (-e, 0), "lip_tip_r": (e, 0)})
+    return replace(shape, walls=_midline(
+        t, r, (-e, t / 2), (t / 2 - w, t / 2), (t / 2 - w, h - t / 2), (w - t / 2, h - t / 2), (w - t / 2, t / 2),
+        (e, t / 2)))
 
 
 _H, _B = "výška", "šířka"

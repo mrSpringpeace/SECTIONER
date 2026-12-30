@@ -385,4 +385,11 @@ EN: dict[str, str] = {
         "The thickness must be smaller than the tightest radius of curvature {r}.",
     "oblouk se píše „arc y z r rádius“, „arc y z via y z“ nebo „arc y z ell a b úhel“.":
         "an arc is written “arc y z r radius”, “arc y z via y z” or “arc y z ell a b angle”.",
+    "Čára je na své zakřivení příliš tlustá.": "The line is too thick for its curvature.",
+    "Čára s touto tloušťkou protíná sama sebe.": "With this thickness the line intersects itself.",
+    "Uzavřená čára potřebuje aspoň tři uzly.": "A closed line needs at least three nodes.",
+    "Čára potřebuje aspoň dva uzly.": "A line needs at least two nodes.",
+    "Čára s tloušťkou nemůže mít díru.": "A line with thickness cannot have a hole.",
+    "čára potřebuje aspoň dva uzly.": "a line needs at least two nodes.",
+    "do prvního uzlu otevřené čáry nemůže vést oblouk.": "no arc can lead into the first node of an open line.",
 }

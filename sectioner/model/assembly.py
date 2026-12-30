@@ -74,29 +74,52 @@ class Assembly:
     def _touching(self) -> list[list[str]]:
         return groups(self.top, [(c.a, c.b) for c in self.contacts if c.kind in ("touch", "overlap")])
 
-    def separate_with(self, tol: Tol) -> list[Polygon]:
-        out: list[Polygon] = []
+    def leaves(self, item: str) -> list[str | None]:
+        """Díly, jejichž sjednocením položka vznikla; None za operaci, která materiál odebírá."""
+        if item in self.parts:
+            return [item]
+        op = self.operations[item]
+        if op.kind != "union":
+            return [None]
+        return [i for x in (op.target, *op.tools) for i in self.leaves(x)]
+
+    def _separate_groups(self, tol: Tol) -> list[tuple[list[str], list[Polygon]]]:
+        out = []
         for names in self.clusters:
             geoms = [self.geometry(n, tol) for n in names]
-            out += pieces(geoms[0] if len(geoms) == 1 else as_area(shapely.union_all(geoms)))
+            out.append((names, pieces(geoms[0] if len(geoms) == 1 else as_area(shapely.union_all(geoms)))))
         return out
 
-    def joined_with(self, tol: Tol) -> list[Polygon]:
-        out: list[Polygon] = []
+    def _joined_groups(self, tol: Tol) -> list[tuple[list[str], list[Polygon]]]:
+        out = []
         for names in self._touching:
             geoms = [self.geometry(n, tol) for n in names]
-            out += pieces(geoms[0]) if len(geoms) == 1 else weld(geoms)
+            out.append((names, pieces(geoms[0]) if len(geoms) == 1 else weld(geoms)))
         return out
 
-    @cached_property
-    def separate(self) -> list[Polygon]:
-        """Tělesa, když dotýkající se díly drží každý zvlášť."""
-        return self.separate_with(fine)
+    def separate_with(self, tol: Tol) -> list[Polygon]:
+        return [p for _, bodies in self._separate_groups(tol) for p in bodies]
+
+    def joined_with(self, tol: Tol) -> list[Polygon]:
+        return [p for _, bodies in self._joined_groups(tol) for p in bodies]
 
     @cached_property
+    def separate_groups(self) -> list[tuple[list[str], list[Polygon]]]:
+        """Tělesa, když dotýkající se díly drží každý zvlášť, a položky, ze kterých jsou."""
+        return self._separate_groups(fine)
+
+    @cached_property
+    def joined_groups(self) -> list[tuple[list[str], list[Polygon]]]:
+        """Tělesa, když se dotýkající se díly spojí v jeden kus, a položky, ze kterých jsou."""
+        return self._joined_groups(fine)
+
+    @property
+    def separate(self) -> list[Polygon]:
+        return [p for _, bodies in self.separate_groups for p in bodies]
+
+    @property
     def joined(self) -> list[Polygon]:
-        """Tělesa, když se dotýkající se díly spojí v jeden kus."""
-        return self.joined_with(fine)
+        return [p for _, bodies in self.joined_groups for p in bodies]
 
     @cached_property
     def unsupported(self) -> list[str]:
@@ -106,7 +129,7 @@ class Assembly:
             item = placement.target.part
             if item not in self.owner or pid not in self.parts:
                 continue
-            edge = self.parts[item].edges[placement.target.name]
+            edge = self.parts[item].tracks[placement.target.name]
             d1, _ = edge.project(self.parts[pid].points[placement.ref], placement.datum)
             foot = Point(edge.frame(placement.datum, d1).origin)
             if self.geometry(self.outer(item)).distance(foot) > JOIN:

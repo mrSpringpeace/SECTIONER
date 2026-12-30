@@ -8,6 +8,7 @@ from dataclasses import replace
 from ..geometry.curves import Contour, Curved, Edge, Ellipse, Frame, Pt, Segment, Transform
 from ..i18n import tr
 from .document import (
+    LINE,
     OUTLINE,
     ArcSpec,
     Document,
@@ -29,7 +30,7 @@ def _offsets(doc: Document, resolved: Resolved, p: Placement, goal: Pt,
     """Vzdálenosti, se kterými vztažný bod dílu padne do bodu ``goal``; ``near`` viz :meth:`Edge.project`."""
     if p.kind == "edge" and p.target:
         anchor_frame(doc, resolved, p, 0.0)   # ohlásí chybějící cíl
-        return resolved.parts[p.target.part].edges[p.target.name].project(goal, p.datum, near)
+        return resolved.parts[p.target.part].tracks[p.target.name].project(goal, p.datum, near)
     o = anchor_frame(doc, resolved, p, 0.0).origin
     return goal[0] - o[0], goal[1] - o[1]
 
@@ -220,8 +221,13 @@ def _same_edges(old: Outline, new: Outline) -> set[str]:
     """Jména hran, které v obou obrysech spojují tytéž uzly."""
     def ends(outline: Outline) -> set[tuple[str, str, str]]:
         return {(n.edge, n.id, m.id) for loop in outline.loops
-                for n, m in zip(loop, loop[1:] + loop[:1], strict=True)}
+                for n, m in zip(loop, loop[1:] + (loop[:1] if outline.closed else []), strict=False)}
     return {edge for edge, _, _ in ends(old) & ends(new)}
+
+
+def drawn_edge(name: str) -> str:
+    """Nakreslený úsek, ke kterému hrana patří; okraje čáry s tloušťkou mají příponu strany."""
+    return name[:-2] if name.endswith(("_l", "_r")) else name
 
 
 def _edge_under(edges: dict[str, Edge], frame: Frame) -> str | None:
@@ -245,14 +251,18 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
     part = replace(old, outline=outline, points=[replace(c) for c in old.points])
     same = _same_edges(old.outline or Outline(), outline)
     try:
-        _, points = build_local(replace(part, points=[]), resolved.values)
+        shape, points = build_local(replace(part, points=[]), resolved.values)
     except ShapeError as e:
         raise ModelError(str(e)) from None
     own = {c.name for c in old.points}
+    fixed = {*shape.paths, "start", "end"} if old.kind == LINE else set()    # čela a strany patří celé čáře
+
+    def lasts(edge: str) -> bool:
+        return (drawn_edge(edge) in same or edge in fixed) and edge in {**shape.edges, **shape.paths}
 
     def survives(point: str) -> bool:
         edge, dot, _ = point.rpartition(".")
-        return point in own or point in points and (not dot or edge in same)
+        return point in own or point in points and (not dot or lasts(edge))
     if built:
         for c in part.points:
             if not survives(c.base):
@@ -272,12 +282,12 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
     for pid in dependents(doc, part_id):
         p = doc.parts[pid].placement
         name = p.target.name
-        if pid not in resolved.parts or (name in same if p.kind == "edge" else survives(name)):
+        if pid not in resolved.parts or (lasts(name) if p.kind == "edge" else survives(name)):
             continue
         heir = None
         if p.kind == "edge":
             d1 = evaluate(p.d1, resolved.values)
-            heir = _edge_under(mixed.parts[part_id].edges, built.edges[name].frame(p.datum, d1))
+            heir = _edge_under(mixed.parts[part_id].edges, built.tracks[name].frame(p.datum, d1))
         if heir:
             doc.parts[pid].placement = rebase(doc, mixed, pid, target=GeomRef(part_id, heir))
         else:
@@ -314,8 +324,11 @@ def part_to_outline(doc: Document, resolved: Resolved, part_id: str) -> None:
     """Převede tvar daný rozměry na volný obrys, který jde upravovat po bodech. Nic se nepohne."""
     built = resolved.parts[part_id]
     loops: list[list[Node]] = []
+    drawn = doc.parts[part_id].outline
+    used = [n.id for loop in drawn.loops for n in loop] if drawn else []      # uzly čáry leží jinde než obrys
+    first = 1 + max((int(i[1:]) for i in used if i[1:].isdigit()), default=0)
     for contour in built.shape.region.contours:
-        loops.append(_as_nodes(contour, 1 + sum(map(len, loops))))
+        loops.append(_as_nodes(contour, first + sum(map(len, loops))))
     doc.parts[part_id].kind = OUTLINE
     doc.parts[part_id].dims = {}
     replace_outline(doc, resolved, part_id, Outline(loops))

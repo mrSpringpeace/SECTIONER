@@ -1,4 +1,6 @@
-"""Prostý krut, střed smyku, výsečový moment a smykové plochy metodou konečných prvků.
+"""Prostý krut, střed smyku, výsečový moment a smykové plochy, obvykle metodou konečných prvků.
+
+Dlouhé tenké stěny se známou střednicí počítá :mod:`thinwall`; ten zaskočí i tam, kde síť selže.
 
 Řeší se Saint-Venantova úloha na kvadratických trojúhelnících pro ν = 0:
 W. D. Pilkey, Analysis and Design of Elastic Beams, Wiley 2002, kap. 5 a 6.
@@ -20,6 +22,7 @@ from scipy.spatial import Delaunay, QhullError, cKDTree
 from shapely.geometry import Polygon
 
 from ..i18n import tr
+from .thinwall import Parts, solve_thin, thin_body
 
 if TYPE_CHECKING:
     from ..model.resolve import Resolved
@@ -52,7 +55,15 @@ class TorsionResult:
     z_sc: float | None = None
     Asy: float | None = None
     Asz: float | None = None
+    midline: bool = False          # hodnoty spojeného celku jsou ze střednic
     reasons: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Solid:
+    """Souvislé těleso; ``parts`` jsou střednice a tvary jeho dílů, když je mají všechny."""
+    polygon: Polygon
+    parts: Parts | None = None
 
 
 JOINED_FIELDS = ("Iw", "y_sc", "z_sc", "Asy", "Asz")
@@ -238,7 +249,27 @@ def analyse_body(wkb: bytes) -> BodyTorsion:
     raise TorsionError(tr("Výpočet krutu se neustálil."))
 
 
-def _analyse(polygon: Polygon) -> tuple[BodyTorsion, tuple[float, float]]:
+def _analyse(solid: Solid) -> tuple[BodyTorsion, tuple[float, float], bool]:
+    """Výsledek, těžiště, a zda je ze střednic."""
+    thin = thin_body(solid.parts, solid.polygon) if solid.parts else None
+    thin = None if thin and thin.is_flat else thin
+
+    def from_midline() -> tuple[BodyTorsion, tuple[float, float], bool]:
+        r = solve_thin(thin)
+        if not all(map(math.isfinite, vars(r).values())) or r.J <= 0:
+            raise TorsionError(tr("Soustava rovnic pro krut nemá spolehlivé řešení."))
+        return BodyTorsion(r.J, r.Iw, r.y_sc, r.z_sc, r.Asy, r.Asz), (r.cy, r.cz), True
+    if thin and thin.is_slender:
+        return from_midline()
+    try:
+        return *_by_area(solid.polygon), False
+    except (*FAILURES, TorsionError):
+        if thin is None:
+            raise
+        return from_midline()
+
+
+def _by_area(polygon: Polygon) -> tuple[BodyTorsion, tuple[float, float]]:
     """Výsledek se ukládá podle tvaru posunutého do těžiště, posun dílu ho tedy nezruší."""
     c = polygon.centroid
     local = shapely.set_precision(shapely.transform(polygon, lambda pts: pts - (c.x, c.y)), 1e-7)
@@ -247,39 +278,52 @@ def _analyse(polygon: Polygon) -> tuple[BodyTorsion, tuple[float, float]]:
     return analyse_body(shapely.to_wkb(local)), (c.x, c.y)
 
 
-def compute_torsion(joined: Sequence[Polygon], separate: Sequence[Polygon]) -> TorsionResult:
+FAILURES = (RuntimeError, ValueError, ArithmeticError, QhullError, MemoryError, shapely.errors.GEOSException)
+
+
+def compute_torsion(joined: Sequence[Polygon | Solid], separate: Sequence[Polygon | Solid]) -> TorsionResult:
     if not joined or not separate:
         return failed(tr("Průřez je prázdný nebo má chybu v zadání."))
     out, reasons = TorsionResult(), {}
 
-    def attempt(bodies: Sequence[Polygon]) -> list | str:
+    def attempt(bodies: Sequence[Polygon | Solid]) -> list | str:
         try:
-            return [_analyse(p) for p in bodies]
+            return [_analyse(b if isinstance(b, Solid) else Solid(b)) for b in bodies]
         except TorsionError as e:
             return str(e)
-        except (RuntimeError, ValueError, ArithmeticError, QhullError, MemoryError,
-                shapely.errors.GEOSException) as e:
+        except FAILURES as e:
             return tr("Výpočet krutu selhal: {why}", why=e)
 
     whole, loose = attempt(joined), attempt(separate)
     if isinstance(loose, str):
         reasons["IT_separate"] = loose
     else:
-        out = replace(out, IT_separate=sum(b.J for b, _ in loose))
+        out = replace(out, IT_separate=sum(b.J for b, *_ in loose))
     if isinstance(whole, str):
         reasons |= {k: whole for k in ("IT_joined", *JOINED_FIELDS)}
     else:
-        out = replace(out, IT_joined=sum(b.J for b, _ in whole))
+        out = replace(out, IT_joined=sum(b.J for b, *_ in whole),
+                      midline=any(thin for *_, thin in whole))
         if len(whole) == 1:
-            b, (cy, cz) = whole[0]
+            b, (cy, cz), _ = whole[0]
             out = replace(out, Iw=b.Iw, y_sc=cy + b.y_sc, z_sc=cz + b.z_sc, Asy=b.Asy, Asz=b.Asz)
         else:
             reasons |= {k: tr("Díly nejsou spojené v jeden celek.") for k in JOINED_FIELDS}
     return replace(out, reasons=reasons)
 
 
-def torsion_solids(resolved: Resolved) -> tuple[list[Polygon], list[Polygon]]:
+def torsion_solids(resolved: Resolved) -> tuple[list[Solid], list[Solid]]:
     """Spojená a volná tělesa pro výpočet krutu; při chybě v zadání žádná."""
+    asm = resolved.assembly
+
+    def solids(groups: list[tuple[list[str], list[Polygon]]]) -> list[Solid]:
+        out = []
+        for names, bodies in groups:
+            leaves = [i for n in names for i in asm.leaves(n)]
+            known = len(bodies) == 1 and all(i and asm.parts[i].shape.walls for i in leaves)
+            parts = {i: (asm.parts[i].walls, asm.parts[i].polygon) for i in leaves} if known else None
+            out += [Solid(p, parts) for p in bodies]
+        return out
     if resolved.errors:
         return [], []
-    return resolved.assembly.joined, resolved.assembly.separate
+    return solids(asm.joined_groups), solids(asm.separate_groups)

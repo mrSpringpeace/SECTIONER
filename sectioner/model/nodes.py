@@ -27,9 +27,9 @@ def _fresh(prefix: str, outline: Outline) -> str:
     return next(f"{prefix}{i}" for i in range(1, len(used) + 2) if f"{prefix}{i}" not in used)
 
 
-def make_loop(points: list[tuple[Pt, Pt | None]], base: Outline | None = None) -> Outline:
+def make_loop(points: list[tuple[Pt, Pt | None]], base: Outline | None = None, closed: bool = True) -> Outline:
     """Obrys z bodů ``(uzel, bod oblouku do něj)``; k ``base`` přidá další smyčku."""
-    outline = deepcopy(base) if base else Outline()
+    outline = deepcopy(base) if base else Outline(closed=closed)
     loop: list[Node] = []
     outline.loops.append(loop)
     for (y, z), via in points:
@@ -68,7 +68,7 @@ def split_edge(doc: Document, resolved: Resolved, part_id: str, edge: str, world
     outline = deepcopy(doc.parts[part_id].outline)
     loop, i = next((loop, i) for loop in outline.loops for i, n in enumerate(loop) if n.edge == edge)
     first, last = loop[i], loop[(i + 1) % len(loop)]
-    seg, local = built.shape.edges[edge].seg, built.transform.inverse().apply(world)
+    seg, local = built.shape.curves[edge], built.transform.inverse().apply(world)
     if math.dist(seg.p, built.shape.points[first.id]) > math.dist(seg.q, built.shape.points[first.id]):
         seg = seg.reversed()
     node = Node(_fresh("n", outline), _fresh("e", outline), "0", "0")
@@ -103,7 +103,9 @@ def remove_node(doc: Document, resolved: Resolved, part_id: str, node_id: str) -
     if loop[i].arc or following.arc:
         following.arc = None                # dva oblouky ani oblouk s úsečkou nejdou sloučit v jeden
     del loop[i]
-    if len(loop) < (2 if any(n.arc for n in loop) else 3):
+    if not outline.closed and len(loop) < 2:
+        raise ModelError(tr("Čára potřebuje aspoň dva uzly."))
+    if outline.closed and len(loop) < (2 if any(n.arc for n in loop) else 3):
         if loop is outline.loops[0]:
             raise ModelError(tr("Obrys potřebuje aspoň tři uzly."))
         outline.loops = [x for x in outline.loops if x is not loop]
@@ -121,7 +123,7 @@ def bend_edge(doc: Document, resolved: Resolved, part_id: str, edge: str) -> Non
         points = resolved.parts[part_id].shape.points
         p, q = points[loop[i].id], points[last.id]
         sign = 1 if loop is outline.loops[0] else -1
-        if resolved.parts[part_id].shape.edges[edge].seg.p != p:
+        if resolved.parts[part_id].shape.curves[edge].p != p:
             sign = -sign
         # vyklenout ven o pětinu délky
         out = (q[1] - p[1]) * 0.2 * sign, -(q[0] - p[0]) * 0.2 * sign

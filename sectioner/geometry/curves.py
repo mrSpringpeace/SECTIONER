@@ -6,8 +6,11 @@ směru hodin, díry po směru. Směr ven je tedy vždy vpravo od směru obrysu.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import cached_property
+from itertools import accumulate
 
 import numpy as np
 from scipy.special import ellipeinc
@@ -355,8 +358,29 @@ class Frame:
         return (self.origin[0] + self.out[0] * d2, self.origin[1] + self.out[1] * d2)
 
 
+class Track:
+    """Dráha, podél které jde měřit: jedna hrana, nebo celý sled hran."""
+    mirrored: bool
+    closed: bool
+    length: float
+
+    def _from_a(self, datum: str, d1: float) -> float:
+        """Vzdálenost od konce ``a``."""
+        return {"a": 0.0, "mid": self.length / 2, "b": self.length}[datum] + (-d1 if self.mirrored else d1)
+
+    def run(self, datum: str, d1: float) -> tuple[int, float]:
+        """Kterým směrem ``d1`` vede od místa ``d1`` dál po dráze a kolik jí tam zbývá."""
+        side = -1 if self.mirrored else 1
+        sign = {"a": side, "mid": 1, "b": -side}[datum]
+        s = self._from_a(datum, d1)
+        return sign, (self.length - s if sign == side else s)
+
+    def flatten(self, tol: float) -> list[Pt]:
+        raise NotImplementedError
+
+
 @dataclass(frozen=True)
-class Edge:
+class Edge(Track):
     """Pojmenovaná hrana dílu.
 
     Konec ``a`` je konec úseku obrysu a ``b`` jeho začátek, takže u nezrcadleného dílu vede
@@ -365,6 +389,13 @@ class Edge:
     """
     seg: Segment
     mirrored: bool = False
+
+    @property
+    def closed(self) -> bool:                    # type: ignore[override]
+        return isinstance(self.seg, Curved) and abs(self.seg.sweep) > 2 * math.pi - 1e-9
+
+    def flatten(self, tol: float) -> list[Pt]:
+        return self.seg.flatten(tol)
 
     @property
     def a(self) -> Pt:
@@ -379,7 +410,7 @@ class Edge:
         return self.seg.mid
 
     @property
-    def length(self) -> float:
+    def length(self) -> float:                   # type: ignore[override]
         return self.seg.length
 
     def transformed(self, tf: Transform) -> Edge:
@@ -437,6 +468,62 @@ class Edge:
         f = self.frame(datum, 0.0)
         vy, vz = pt[0] - f.origin[0], pt[1] - f.origin[1]
         return vy * f.along[0] + vz * f.along[1], vy * f.out[0] + vz * f.out[1]
+
+
+@dataclass(frozen=True)
+class Chain(Track):
+    """Navazující hrany jako jedna dráha, seřazené od konce ``a`` k ``b``."""
+    edges: tuple[Edge, ...]
+    closed: bool = False
+
+    @property
+    def mirrored(self) -> bool:                  # type: ignore[override]
+        return self.edges[0].mirrored
+
+    @cached_property
+    def _starts(self) -> list[float]:
+        return list(accumulate((e.length for e in self.edges), initial=0.0))
+
+    @property
+    def length(self) -> float:                   # type: ignore[override]
+        return self._starts[-1]
+
+    def transformed(self, tf: Transform) -> Chain:
+        return Chain(tuple(e.transformed(tf) for e in self.edges), self.closed)
+
+    def flatten(self, tol: float) -> list[Pt]:
+        return [p for e in self.edges for p in e.flatten(tol)[::-1]]
+
+    def frame(self, datum: str, d1: float) -> Frame:
+        s = self._from_a(datum, d1)
+        if self.closed:
+            s %= self.length
+        i = min(max(bisect_right(self._starts, s) - 1, 0), len(self.edges) - 1)
+        rest = s - self._starts[i]
+        return self.edges[i].frame("a", -rest if self.mirrored else rest)
+
+    def project(self, pt: Pt, datum: str, near: float | None = None) -> tuple[float, float]:
+        """Jako u hrany. Z klínu vně ostrého rohu kolmice nevede, tam platí samotný roh."""
+        side, last = (-1 if self.mirrored else 1), len(self.edges) - 1
+        base = self._from_a(datum, 0.0)
+        inside, beyond = [], []
+        for i, e in enumerate(self.edges):
+            d1, d2 = e.project(pt, "a")
+            s = d1 * side
+            found = ((self._starts[i] + s - base) * side, d2)
+            if -1e-9 <= s <= e.length + 1e-9:
+                inside.append(found)
+            elif not self.closed and (i == 0 and s < 0 or i == last and s > e.length):
+                beyond.append(found)
+        if self.closed and near is not None:
+            inside = [(near + math.remainder(d1 - near, self.length), d2) for d1, d2 in inside]
+        for options in (inside, beyond):
+            if options:
+                return min(options, key=lambda f: abs(f[1]) if near is None else abs(f[0] - near))
+        i = min(range(len(self.edges)), key=lambda k: math.dist(self.edges[k].a, pt))
+        f = self.edges[i].frame("a", 0.0)
+        out = (pt[0] - f.origin[0]) * f.out[0] + (pt[1] - f.origin[1]) * f.out[1]
+        return (self._starts[i] - base) * side, math.copysign(math.dist(f.origin, pt), out)
 
 
 @dataclass(frozen=True)

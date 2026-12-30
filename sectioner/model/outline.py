@@ -1,4 +1,4 @@
-"""Volný obrys: z uzlů a oblouků sestaví tvar s trvale pojmenovanými hranami."""
+"""Volný obrys a čára s tloušťkou: z uzlů a oblouků sestaví tvar s trvale pojmenovanými hranami."""
 from __future__ import annotations
 
 import math
@@ -8,8 +8,9 @@ from functools import lru_cache
 import shapely
 from shapely.geometry import Polygon
 
-from ..geometry.boolean import fine
-from ..geometry.curves import Arc, Contour, Edge, Ellipse, Line, Pt, Region, Segment, Transform
+from ..geometry.boolean import fine, to_polygon
+from ..geometry.curves import Arc, Chain, Contour, Edge, Ellipse, Line, Pt, Region, Segment, Transform
+from ..geometry.stroke import Step, StrokeError, offset_path
 from ..i18n import tr
 from .document import Outline
 from .shapes import BuiltShape, ShapeError
@@ -111,18 +112,75 @@ def _build(loops: tuple[tuple[_Node, ...], ...]) -> BuiltShape:
     if not Polygon(outer.exterior, [h.exterior for h in holes]).is_valid:
         raise ShapeError(tr("Díra se dotýká okraje nebo jiné díry."))
     corners = {"origin": (0.0, 0.0), **{n[0]: n[2] for nodes in loops for n in nodes}}
-    return BuiltShape(Region(contours[0], tuple(contours[1:])), edges, corners)
+    return BuiltShape(Region(contours[0], tuple(contours[1:])), edges, corners,
+                      curves={name: e.seg for name, e in edges.items()})
+
+
+@lru_cache(maxsize=512)
+def _build_line(nodes: tuple[_Node, ...], closed: bool, side: str, t: float) -> BuiltShape:
+    following = nodes[1:] + (nodes[:1] if closed else ())
+    drawn = [_segment(n[2], m) for n, m in zip(nodes, following, strict=False)]
+    names = [n[1] for n in nodes]
+    to_left = {"mid": t / 2, "left": t, "right": 0.0}[side]
+    try:
+        left, right, middle = (offset_path(drawn, closed, d) for d in (to_left, to_left - t, to_left - t / 2))
+    except StrokeError:
+        raise ShapeError(tr("Čára je na své zakřivení příliš tlustá."), "t") from None
+    edges: dict[str, Edge] = {}
+    paths: dict[str, Chain] = {}
+
+    def border(steps: list[Step], word: str) -> list[Segment]:
+        row = [(i, Edge(s)) for i, s in steps]
+        edges.update({f"{names[i]}_{word[0]}": e for i, e in row if i is not None})
+        paths[word] = Chain(tuple(e for _, e in row[::-1]), closed)
+        return [e.seg for _, e in row]
+    there = border(right, "right")
+    back = border([(i, s.reversed()) for i, s in left[::-1]], "left")
+    if closed:
+        rims = sorted((Contour(tuple(there)), Contour(tuple(back))), key=lambda c: -c.signed_area)
+        region = Region(rims[0], (rims[1],))
+        good = rims[0].signed_area > 0 > rims[1].signed_area
+    else:
+        end, start = Line(there[-1].q, back[0].p), Line(back[-1].q, there[0].p)
+        edges |= {"start": Edge(start), "end": Edge(end)}
+        region = Region(Contour((*there, end, *back, start)))
+        good = True
+    if not good or not to_polygon(region).is_valid:
+        raise ShapeError(tr("Čára s touto tloušťkou protíná sama sebe."), "t")
+    corners = {"origin": (0.0, 0.0), **{n[0]: n[2] for n in nodes}}
+    return BuiltShape(region, edges, corners, paths, dict(zip(names, drawn, strict=False)),
+                      tuple((s, t) for _, s in middle))
+
+
+def build_line(outline: Outline | None, side: str, t: float | None, number: Callable[[str], float]) -> BuiltShape:
+    """Sestaví čáru s tloušťkou ``t``; ``side`` říká, na které straně od nakreslené čáry leží."""
+    nodes = outline.loops[0] if outline and outline.loops else []
+    closed = bool(outline and outline.closed)
+    curved = any(n.arc for n in nodes)
+    if len(nodes) < (3 if closed and not curved else 2):
+        raise ShapeError(tr("Uzavřená čára potřebuje aspoň tři uzly.") if closed
+                         else tr("Čára potřebuje aspoň dva uzly."))
+    if len(outline.loops) > 1:
+        raise ShapeError(tr("Čára s tloušťkou nemůže mít díru."))
+    if t is None or t <= 0:
+        raise ShapeError(tr("Rozměr {dim} musí být větší než nula.", dim="t"), "t")
+    return _build_line(_evaluated(outline, number)[0], closed, side, t)
 
 
 def build_outline(outline: Outline | None, number: Callable[[str], float]) -> BuiltShape:
     """Sestaví tvar; ``number`` vyčíslí výraz."""
     if outline is None or not outline.loops:
         raise ShapeError(tr("Obrys nemá žádné uzly."))
-    loops = []
     for nodes in outline.loops:
         curved = any(n.arc for n in nodes)
         if len(nodes) < (2 if curved else 3):
             raise ShapeError(tr("Obrys potřebuje aspoň tři uzly."))
+    return _build(_evaluated(outline, number))
+
+
+def _evaluated(outline: Outline, number: Callable[[str], float]) -> tuple[tuple[_Node, ...], ...]:
+    loops = []
+    for nodes in outline.loops:
         loop: list[_Node] = []
         for n in nodes:
             via = r = ell = None
@@ -134,4 +192,4 @@ def build_outline(outline: Outline | None, number: Callable[[str], float]) -> Bu
                 r = number(n.arc.r or "0")
             loop.append((n.id, n.edge, (number(n.y), number(n.z)), via, r, ell))
         loops.append(tuple(loop))
-    return _build(tuple(loops))
+    return tuple(loops)

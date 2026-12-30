@@ -105,16 +105,29 @@ def _identify(new: Outline, old: Outline | None) -> None:
             n.id, n.edge = next(ids), next(edges)
 
 
-def parse_outline(text: str, old: Outline | None = None) -> Outline:
-    """Přečte obrys. S původním obrysem ``old`` zůstanou zachovaná jména uzlů a hran."""
+def parse_outline(text: str, old: Outline | None = None, stroke: bool = False) -> Outline:
+    """Přečte obrys, se ``stroke`` čáru s tloušťkou. Jména uzlů a hran z ``old`` zůstanou zachovaná.
+
+    Čára, která končí ve svém prvním uzlu, je uzavřená.
+    """
     loops: list[list[Node]] = [[]]
     line = 1
+    closed = not stroke or bool(old and old.closed)
 
     def finish() -> None:
+        nonlocal closed
         loop = loops[-1]
         # kopírované lomené čáry mívají první bod zopakovaný na konci
-        if len(loop) > 3 and (loop[0].y, loop[0].z) == (loop[-1].y, loop[-1].z) and not loop[0].arc:
+        if len(loop) > (2 if stroke else 3) and (loop[0].y, loop[0].z) == (loop[-1].y, loop[-1].z) \
+                and not loop[0].arc:
             loop[0].arc = loop.pop().arc
+            closed = True
+        if stroke and not closed:
+            if len(loop) < 2:
+                raise TextError(line, tr("čára potřebuje aspoň dva uzly."))
+            if loop[0].arc:
+                raise TextError(1, tr("do prvního uzlu otevřené čáry nemůže vést oblouk."))
+            return
         if len(loop) < (2 if any(n.arc for n in loop) else 3):
             raise TextError(line, tr("obrys potřebuje aspoň tři uzly."))
     for number, raw in enumerate(text.splitlines(), 1):
@@ -122,6 +135,8 @@ def parse_outline(text: str, old: Outline | None = None) -> Outline:
         if not words:
             continue
         if words == ["hole"]:
+            if stroke:
+                raise TextError(number, tr("Čára s tloušťkou nemůže mít díru."))
             if not loops[-1]:
                 line = number
             finish()
@@ -131,6 +146,6 @@ def parse_outline(text: str, old: Outline | None = None) -> Outline:
         line = number
         loops[-1].append(_parse_node(number, words))
     finish()
-    outline = Outline(loops)
+    outline = Outline(loops, closed)
     _identify(outline, old)
     return outline

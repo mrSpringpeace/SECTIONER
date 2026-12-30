@@ -28,6 +28,12 @@ def outline_part(pid, text, **place):
     return Part(pid, pid, "outline", placement=Placement(ref="origin", **place), outline=parse_outline(text))
 
 
+def line_part(pid, text, t=1.0, side="mid", **place):
+    from sectioner.io.text import parse_outline
+    return Part(pid, pid, "line", {"t": str(t)}, Placement(ref="origin", **place),
+                outline=parse_outline(text, stroke=True), side=side)
+
+
 def at_screen(canvas, p):
     return canvas.to_screen(p).toPoint()
 

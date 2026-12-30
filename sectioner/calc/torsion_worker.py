@@ -6,13 +6,12 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-import shapely
 from shapely.geometry import Polygon
 
 from ..i18n import language, set_language, tr
-from .torsion import TorsionResult, compute_torsion, failed
+from .torsion import Solid, TorsionResult, compute_torsion, failed
 
-Job = tuple[Any, list[bytes], list[bytes], str]
+Job = tuple[Any, list[Solid], list[Solid], str]
 READY = "ready"
 
 
@@ -22,8 +21,7 @@ def _serve(pipe) -> None:
         while True:
             joined, separate, lang = pipe.recv()
             set_language(lang)
-            pipe.send(compute_torsion([shapely.from_wkb(b) for b in joined],
-                                      [shapely.from_wkb(b) for b in separate]))
+            pipe.send(compute_torsion(joined, separate))
     except (EOFError, OSError, KeyboardInterrupt):
         return
 
@@ -44,9 +42,8 @@ class TorsionWorker:
         self._waiting: Job | None = None
         self._since = 0.0
 
-    def submit(self, key: Any, joined: Sequence[Polygon], separate: Sequence[Polygon]) -> None:
-        bodies = [[shapely.to_wkb(p) for p in group] for group in (joined, separate)]
-        self._waiting = (key, bodies[0], bodies[1], language())
+    def submit(self, key: Any, joined: Sequence[Polygon | Solid], separate: Sequence[Polygon | Solid]) -> None:
+        self._waiting = (key, list(joined), list(separate), language())
         if self.process is not None and self._running is None and not self.process.is_alive():
             self._stop()
         self._pump()

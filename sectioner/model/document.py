@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 OUTLINE = "outline"   # druh dílu s volným obrysem
+LINE = "line"         # čára s tloušťkou
 
 
 class ModelError(ValueError):
@@ -65,8 +66,9 @@ class Node:
 
 @dataclass
 class Outline:
-    """První smyčka je vnější obrys, další jsou díry."""
+    """První smyčka je vnější obrys, další jsou díry. Čára s tloušťkou má smyčku jednu a smí být otevřená."""
     loops: list[list[Node]] = field(default_factory=list)
+    closed: bool = True
 
 
 @dataclass
@@ -79,6 +81,7 @@ class Part:
     points: list[CustomPoint] = field(default_factory=list)
     outline: Outline | None = None
     free: bool = False             # tažením se neukotví ani na něj nic jiného
+    side: Literal["mid", "left", "right"] = "mid"    # kam od nakreslené čáry leží tloušťka
 
 
 @dataclass
