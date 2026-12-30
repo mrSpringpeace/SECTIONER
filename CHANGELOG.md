@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Import of section curves from STEP and IGES: lines, circles, ellipses and splines, in any unit
 - Section planes are recognised; closed loops become outlines with holes, open ones lines with thickness
