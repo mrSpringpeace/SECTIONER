@@ -17,6 +17,8 @@ from scipy.special import ellipeinc
 
 from .bezier import Bezier
 
+MERGE = 1e-5       # bližší body lomené čáry splynou, takže nepřesné napojení nevytvoří smyčku
+
 Pt = tuple[float, float]
 Tol = Callable[[float], float]
 
@@ -553,9 +555,9 @@ class Path:
         out: list[Pt] = []
         for s in self.segments:
             for pt in s.flatten(tol(s.radius) if isinstance(s, Curved) else 0.0):
-                if not out or math.dist(out[-1], pt) > 1e-9:
+                if not out or math.dist(out[-1], pt) > MERGE:
                     out.append(pt)
-        if self.closed and len(out) > 1 and math.dist(out[0], out[-1]) <= 1e-9:
+        if self.closed and len(out) > 1 and math.dist(out[0], out[-1]) <= MERGE:
             out.pop()
         return out
 

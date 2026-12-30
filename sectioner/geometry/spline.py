@@ -31,10 +31,10 @@ def _through_middle(p: Pt, v: Pt, q: Pt, w: Pt, m: Pt) -> Bezier | None:
                    (float(q[0] - two * b[0]), float(q[1] - two * b[1])), q))
 
 
-def _error(f: Motion, piece: Bezier, a: float, b: float) -> float:
+def _error(f: Motion, piece: Bezier, a: float, b: float, checks: Sequence[float]) -> float:
     """Příčná odchylka; posun podél křivky na tvar nemá vliv."""
     worst = 0.0
-    for u in SAMPLES:
+    for u in (*SAMPLES, *((t - a) / (b - a) for t in checks if a < t < b)):
         (y, z), _ = f(a + (b - a) * u)
         py, pz = piece.at(u)
         ty, tz = piece.tangent_at(u)
@@ -42,9 +42,10 @@ def _error(f: Motion, piece: Bezier, a: float, b: float) -> float:
     return worst
 
 
-def fit(f: Motion, breaks: Sequence[float], tol: float, depth: int = 12) -> list[Bezier]:
+def fit(f: Motion, breaks: Sequence[float], tol: float, checks: Sequence[float] = (),
+        depth: int = 12) -> list[Bezier]:
     """Nahradí křivku kubikami s odchylkou do ``tol``. ``breaks`` jsou parametry, kde není hladká;
-    kubický spline dělený ve svých uzlech vyjde přesně."""
+    kubický spline dělený ve svých uzlech vyjde přesně. V ``checks`` se odchylka měří navíc."""
     out: list[Bezier] = []
 
     def split(a: float, b: float, left: int) -> None:
@@ -53,11 +54,11 @@ def fit(f: Motion, breaks: Sequence[float], tol: float, depth: int = 12) -> list
         (p, _), (_, v) = f(a), f(a + inner)
         (q, _), (_, w) = f(b), f(b - inner)
         piece = _hermite(p, v, q, w, b - a)
-        error = _error(f, piece, a, b)
+        error = _error(f, piece, a, b, checks)
         if error > tol and math.hypot(*v) and math.hypot(*w):
             other = _through_middle(p, v, q, w, f((a + b) / 2)[0])
-            if other and _error(f, other, a, b) < error:
-                piece, error = other, _error(f, other, a, b)
+            if other and _error(f, other, a, b, checks) < error:
+                piece, error = other, _error(f, other, a, b, checks)
         if left and error > tol:
             split(a, (a + b) / 2, left - 1)
             split((a + b) / 2, b, left - 1)

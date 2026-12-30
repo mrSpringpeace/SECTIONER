@@ -9,7 +9,7 @@ from .bezier import Bezier
 from .curves import Ellipse, Line, Pt, Segment
 
 SHARP = math.radians(120)      # ostřejší zalomení se na vnějším rohu zkosí
-SMOOTH = 1e-7                  # menší zalomení se bere jako plynulé napojení
+SMOOTH = 1e-6                  # menší zalomení se bere jako plynulé napojení
 
 Step = tuple[int | None, Segment]    # pořadí úseku řídicí čáry (None = výplň rohu) a jeho rovnoběžka
 

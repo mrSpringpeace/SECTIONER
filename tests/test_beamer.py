@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from builders import at, doc, on_edge, part
+from builders import at, doc, line_part, on_edge, outline_part, part
 
 from sectioner.calc.area import section_properties
 from sectioner.io.beamer import beamer_section, save_beamer
@@ -46,6 +46,8 @@ CASES = {
     "plechy": plates(),
     "podélník": load_sect(Path(__file__).parent.parent / "examples" / "stringer.sect"),
     "vana": load_sect(Path(__file__).parent.parent / "examples" / "fuselage_tub.sect"),
+    "spline": doc(outline_part("a", "0 0\n40 0\narc 0 20 bez 45 25 10 5\n"),
+                  line_part("b", "0 40\narc 60 40 bez 20 60 40 60", 2)),
 }
 
 
