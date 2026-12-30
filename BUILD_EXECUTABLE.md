@@ -49,3 +49,7 @@ Open CASCADE, GEOS) require their license to go with the program; the same files
 
 After changing a version in `requirements-lock.txt`, install it and run `python tools/update_licenses.py`. The test
 suite compares the versions.
+
+Before publishing, open the source links of the LGPL libraries at the top of `THIRD_PARTY_LICENSES.txt` and check that
+they still lead to the versions used. To replace one of these libraries, install another version of its package and
+build again, or build the folder variant and exchange the DLL in it.

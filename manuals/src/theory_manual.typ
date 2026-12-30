@@ -13,7 +13,7 @@ The section lies in the plane y–z with y to the right and z up. Lengths are in
 
 Every shape is stored as a chain of lines, circular arcs, elliptical arcs and cubic Bézier curves. For parts that neither overlap nor take part in an operation, the area, centroid and moments of area are integrated along these exact curves. The plastic moduli and the largest first moments $S_y$ and $S_z$ always come from a polygon.
 
-Unions, differences, intersections and overlapping parts are evaluated on polygons whose distance from the true curves is at most 0.001 mm. An overlap therefore counts once. The exception is a wall network summed as length times thickness (@networks): it is never merged with other parts, so material shared with them counts twice.
+Unions, differences, intersections and overlapping parts are evaluated on polygons that follow the true curves to about 0.001 mm for sections of usual size. An overlap deeper than 0.005 mm therefore counts once; a shallower one is taken as contact, and its strip counts twice. The exception is a wall network summed as length times thickness (@networks): it is never merged with other parts, so material shared with them counts twice.
 
 == Contacts
 
@@ -28,7 +28,7 @@ By Green's theorem, the area integrals become integrals along the boundary, take
 $ A = 1/2 integral.cont (y dif z - z dif y), quad integral y dif A = 1/2 integral.cont y^2 dif z, quad integral z dif A = -1/2 integral.cont z^2 dif y, $
 $ integral z^2 dif A = -1/3 integral.cont z^3 dif y, quad integral y^2 dif A = 1/3 integral.cont y^3 dif z, quad integral y z dif A = 1/2 integral.cont y^2 z dif z. $ <green>
 
-They are evaluated by Gauss quadrature, with 3 points on a line and 12 points on each interval of a curve. An arc is divided by quarters, an ellipse more finely when it is slender, and a curve parallel to a Bézier segment into eight intervals. The rule is exact for lines and Bézier segments; on the other curves the error is far below the printed digits.
+They are evaluated by Gauss quadrature, with 3 points on a line and 12 points on each interval of a curve. An arc is divided by quarters, an ellipse more finely when it is slender, and a curve parallel to a Bézier segment into eight intervals. The rule is exact for lines and Bézier segments; on the other curves the remaining error is very small, but not zero.
 
 == Moments about the centroid
 
@@ -144,7 +144,7 @@ A shell element is cut along a straight line. With the offset of the element the
 
 For an element that is not perpendicular to the plane the cut would show the thickness $t \/ cos beta$. The program uses the true thickness t, and warns when β exceeds 1°. Elements inclined by more than 60° are not taken over.
 
-A node that lies in the plane counts as being on the positive side. A plane through mesh nodes therefore takes the elements on the side of smaller coordinates, and every shell exactly once.
+A node that lies in the plane counts as being on the positive side. A plane through mesh nodes therefore takes the elements on the side of smaller coordinates, so no shell is counted twice. A shell that lies in the plane itself is not cut.
 
 = Verification <verification>
 
@@ -182,7 +182,7 @@ The tests also check general properties: results do not depend on the position a
 
 The midline method is compared with the finite elements on six sections: a box, a box with two cells, a Z with a thin web, a half circle with a floor, a hat on a plate and a channel. The tests accept a difference of 4 % in IT, 5 % in the shear areas, 1 % of the size of the section in the position of the shear centre, and in Iω 5 % or $10^(-5) D^6$, where D is the size of the section.
 
-For six sections without wall networks, the area and moments computed by BEAMER from the exported file agree within 0.1 %.
+An optional test, run where BEAMER is installed, compares six sections without wall networks. The area and moments computed by BEAMER from the exported file agree within 0.1 % or $10^(-6) (I_y + I_z)$.
 
 This verifies the listed cases within the listed tolerances. Whether the equations describe your structure is a separate question.
 

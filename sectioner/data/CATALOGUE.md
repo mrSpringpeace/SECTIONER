@@ -12,7 +12,7 @@ Aeronautical Design standards of the United States:
 | `and10138.json` | AND10138, zee, equal leg, extruded, rev. 2 | 70 |
 
 The numbers were transcribed from scans of the standards that are publicly available on [EverySpec](https://everyspec.com).
-Drawings and texts of the standards are not included. `dims` are the dimensions in inches. `reference` holds the
+Only these numbers are taken over; drawings and texts of the standards are not included. `dims` are the dimensions in inches. `reference` holds the
 properties printed in the standard; they serve only for checking, SECTIONER computes the properties from the dimensions.
 A `note` marks the 11 profiles whose printed value does not fit the drawn shape.
 

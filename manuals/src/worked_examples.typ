@@ -143,7 +143,7 @@ Dimensions are in millimetres. Iy is the moment of area about the horizontal axi
   steps: [#path("File", "Examples", "Wing section from STEP"). The dialog finds the plane X = 1500 and three groups of curves. It reports a gap of 0.05 mm at the trailing edge. First insert only the two closed outlines, then repeat the import with #ui("Join gaps up to [mm]") set to 0.06.],
   result: [The box and the tube, taken as full shapes, have A = #val(r, "A", digits: 2, unit: "mm²") and Iy = #val(r, "Iy", unit: "mm⁴"). With the gap joined, the airfoil becomes one outline with two holes, a foam core, with A = #val(s, "A", digits: 1, unit: "mm²") and Iy = #val(s, "Iy", unit: "mm⁴").],
   why: [Both inner shapes lie on z = 6, so $A = 55 dot 40 + pi dot 12^2 = 2652.39$ and $I_y = 55 dot 40^3 \/ 12 + pi dot 12^4 \/ 4 = 293333 + 16286 = 309619$.],
-  limits: [Ends within 0.002 mm are the same point for the program. A larger gap stays open until you ask for it to be joined; the dialog shows its size and place. Check the preview, because an open skin and a closed one differ in torsion by orders of magnitude. Two shapes that do not touch have no common torsion constant beyond the sum of their own.],
+  limits: [Ends within 0.002 mm are the same point for the program. A larger gap stays open until you ask for it to be joined. The dialog shows its size and place when it is shorter than a tenth of the outline. Check the preview, because an open skin and a closed one differ in torsion by orders of magnitude. Two shapes that do not touch have no common torsion constant beyond the sum of their own.],
 )
 #picture("cad", [The import dialog. The gap at the trailing edge is circled.], width: 88%)
 

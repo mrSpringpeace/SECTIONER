@@ -19,7 +19,7 @@ The language is chosen in #ui("View") › *Jazyk / Language* (English or Czech),
 - Axis y points right, axis z points up. The origin is where you put it; the results do not need it at the centroid.
 - Dimensions are in millimetres, angles in degrees. A positive angle turns counter-clockwise.
 - Dimensions, positions, parameters and coordinates take expressions, with a decimal point or a decimal comma. The step of the grid is a plain number.
-- A value may be up to 10⁷ mm in size and an expression up to 500 characters long.
+- A value may be up to 10⁷ mm in size and an expression up to 500 characters long. The mean thickness of a part, twice its area divided by its perimeter, must exceed 0.0001 mm.
 - A wrong entry stays in its field, marked in red with the reason. #kbd("Esc") returns the last valid value.
 
 = The window
@@ -91,7 +91,7 @@ Each part has a #ui("reference point"). Its position is measured from the origin
     ui("rotation °"), [rotation of the part about the reference point],
     ui("measure rotation from the edge"), [the part turns together with the edge it lies on],
     ui("mirror"), [mirrors the part],
-    ui("free movement"), [releases the part from the others, releases the parts anchored to it, and keeps it from snapping],
+    ui("free movement"), [releases the part from the others, releases the parts anchored to it, and keeps it from snapping to parts; the grid still applies],
   ),
   caption: [Position in the card.],
 )
@@ -181,7 +181,7 @@ Outlines and lines can be driven by dimensions. While editing nodes, click a nod
   data-table(columns: (1.4fr, 1fr),
     table.header([*Selection*], [#kbd("D") adds]),
     [a straight edge; two nodes; a node and an arc centre], [length or distance],
-    [a node or an arc and a straight edge; two parallel edges], ui("normal distance"),
+    [a node or an arc and a straight edge; two parallel edges that do not adjoin], ui("normal distance"),
     [two straight edges], ui("angle"),
     [an arc], ui("radius"),
   ),
@@ -238,7 +238,7 @@ Select the parts with #kbd("Ctrl") and choose #ui("Union"), #ui("Subtract") or #
 
 The result behaves as one part: it can be moved, turned, given an exact position and used in another operation. A double-click selects a part inside it. #ui("Split operation") restores the parts.
 
-#note[Parts that only touch need no union. The area and moments are the same, and torsion is shown both for joined and for separate parts.]
+#note[Parts that only touch need no union. The area and moments are the same up to rounding, and torsion is shown both for joined and for separate parts.]
 
 = Import from CAD
 
@@ -248,10 +248,10 @@ The result behaves as one part: it can be moved, turned, given an exact position
 
 + Choose the #ui("Section plane"). The program offers up to 40 planes in which curves of the file lie, those with most curves first. In a plane perpendicular to X the section has Y across and Z up, perpendicular to Y it has X across, perpendicular to Z it has Y up.
 + Check the list. Closed loops become outlines with holes, open ones lines with thickness #ui("Thickness of open lines t [mm]"). A click in the preview switches a shape off.
-+ If an outline is not closed, the dialog gives the size of the gap and circles it. #ui("Join gaps up to [mm]") closes it, up to 0.1 mm by moving the ends, above that by a line. Only ends within 0.002 mm are joined without asking. A line that is open by more than a tenth of its length is taken as an open one, without a message.
++ If an outline is nearly closed, the dialog gives the size of the gap and circles it. #ui("Join gaps up to [mm]") closes it, up to 0.1 mm by moving the ends, above that by a line. Only ends within 0.002 mm are joined without asking. A line that is open by more than a tenth of its length is taken as an open one, without a message.
 + #ui("Rotate by 90°"), #ui("Mirror") and #ui("Move to the origin") place the section.
 
-Lines, circles and ellipses are taken over exactly, splines are fitted to 0.001 mm. Solids are not cut; the program uses the plane in which their edges lie, such as an end face.
+Lines, circles and ellipses are taken over exactly, splines are fitted to 0.001 mm, checked at sample points. Solids are not cut; the program uses the plane in which their edges lie, such as an end face.
 
 == CATIA V5
 
@@ -268,9 +268,9 @@ Lines, circles and ellipses are taken over exactly, splines are fitted to 0.001 
 - Set the units of the file first. The dialog shows the size of the model, so a wrong unit is easy to see.
 - Choose the plane and its position, by a number or with the slider.
 - The list shows the properties that are cut. Each can be switched off, also by a click in the preview.
-- What cannot be taken over is listed with the number of elements and the reason. For element types that the program does not know, it is the number in the whole model. Springs, connectors, rigid and mass elements, and in Abaqus also plane and axisymmetric elements, are left out without a message.
+- What cannot be taken over is listed with the number of elements and the reason. For element types that the program does not know, it is the number in the whole model. Springs, connectors, rigid and mass elements, in Abaqus also plane, axisymmetric and gap elements, are left out without a message. So are elements that only lie in the plane of the cut.
 
-Shells become a #ui("Wall network"). The thickness of each property is a parameter, such as `t101`, so the thicknesses of the model can be varied. An element with a thickness of its own keeps it as a number, and so does an offset, unless it is exactly half of the thickness. A thickness that varies along the cut is averaged for each wall. The area and moments are sums of length times thickness, as in the solver, so material shared by two walls, or by the network and another part, counts twice. The switch #ui("real areas") in the card merges the overlaps.
+Shells become a #ui("Wall network"). The thickness of each property is a parameter, such as `t101`, so the thicknesses of the model can be varied. An element whose own thickness differs from the property keeps it as a number, together with its offset. An offset follows the parameter only when it is exactly half of the thickness. A thickness that varies along the cut is averaged for each wall. The area and moments are sums of length times thickness, as in the solver, so material shared by two walls, or by the network and another part, counts twice. The switch #ui("real areas") in the card merges the overlaps.
 
 Beams are taken over when the file describes the shape of their section: PBARL, PBEAML and PTUBE in Nastran, the library sections in Abaqus. Beams given only by A and I are listed as not taken over, because their shape is not known.
 
@@ -305,7 +305,7 @@ Beams are taken over when the file describes the shape of their section: PBARL, 
 
 Torsion and shear are computed in the background and arrive a moment later than the rest. Long thin sections are computed along the midlines of their walls. The heading says #ui("midline method") when this holds for the joined section or a part of it. The _Theory Manual_ gives the exact conditions.
 
-#ui("not computed") means that the value could not be obtained; the tooltip gives the reason. The program never replaces a missing value by an estimate. Shear centre, Iω and shear areas exist only for a section joined into one body; IT is then the sum over the bodies.
+#ui("not computed") means that the value could not be obtained; the tooltip gives the reason. The program never replaces a missing value by an estimate. Shear centre, Iω and shear areas exist only for a section joined into one body; For a section in several bodies, IT is the sum of their own values.
 
 #ui("Custom axis") at the bottom takes a point and an angle and gives Iy, Iz and Iyz about that axis. #ui("Copy") puts the whole table on the clipboard with the decimal sign of your Windows.
 
@@ -329,7 +329,7 @@ Places worth checking are listed below the results and circled on the canvas. A 
 
 = Files
 
-- A `.sect` file is readable JSON with the whole definition and the resulting outline. Older versions of the format open; a newer version of the format is refused. The outline is missing while the section has an error.
+- A `.sect` file is readable JSON with the whole definition and the resulting outline. Older versions of the format open; a newer version of the format is refused. The outline is missing while the section is empty or has an error.
 - BEAMER reads `.sect` directly. #path("File", "Save for BEAMER") stores only the resulting outline; #ui("Join touching parts for BEAMER") decides whether touching parts are written as one body. BEAMER gets polygons and computes the properties again, so small differences are normal. A summed wall network goes over with its real area, and torsion is BEAMER's own calculation.
 - Parts are copied between two windows of the program through the clipboard.
 - Settings, your catalogue and the error log are in the folder `%LOCALAPPDATA%\SECTIONER`.

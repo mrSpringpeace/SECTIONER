@@ -46,7 +46,7 @@ nastaví sama, v kartě jde všechno zadat přesně.
 - **Natočení měřit od hrany** otáčí díl s hranou, na které leží.
 - Tlačítko se zaměřovačem ukáže vztažný bod nebo cíl přímo na plátně.
 - **Vlastní body** přidávají dílu další místa, za která jde chytit nebo ke kterým jde kotvit, třeba osu nýtu.
-- **Volný pohyb** díl odváže od ostatních a ostatní od něj a při tažení ho nepřichytává.
+- **Volný pohyb** díl odváže od ostatních a ostatní od něj a při tažení ho nepřichytává k dílům.
 
 Během tažení můžete napsat číslo a tím zadat přesnou vzdálenost, `Tab` přepíná mezi poli. `Alt` přichytávání na chvíli
 vypne, `Shift` drží směr.
@@ -57,7 +57,7 @@ Rozměry, polohy a souřadnice přijmou výraz: `2*t+1`, `h/2-r`, `sqrt(2)*10`. 
 `sin`, `cos`, `tan` (ve stupních) a `pi`. Desetinná čárka i tečka fungují stejně.
 
 Parametry se zakládají dole pod kartou dílu a mohou záviset jeden na druhém. Přejmenování parametru se promítne do všech
-výrazů. Polohu zadanou výrazem tažení nezmění.
+výrazů průřezu, ne však do polí vlastní osy. Polohu zadanou výrazem tažení nezmění.
 
 ## Volný tvar a čára s tloušťkou
 
@@ -65,7 +65,7 @@ výrazů. Polohu zadanou výrazem tažení nezmění.
 konec), `S` plynulou křivku procházející uzly. Napsané číslo zadá posun od posledního uzlu. `Backspace` vrátí uzel,
 `Enter` kreslení ukončí. Díru přidá *Tvar → Kreslit díru do obrysu*.
 
-Dvojklik na hotový tvar otevře **úpravu uzlů**: tažením se uzel posune, dvojklik na hranu vloží nový, `A` a `S` změní
+Dvojklik na hotový obrys nebo čáru otevře **úpravu uzlů** (jiný tvar napřed převeďte na obrys): tažením se uzel posune, dvojklik na hranu vloží nový, `A` a `S` změní
 hranu na oblouk nebo plynulou křivku, `Delete` uzel smaže. `Esc` úpravy ukončí.
 
 U čáry se zadává tloušťka a na které straně materiál leží. Velmi ostré rohy se zkosí.
@@ -96,7 +96,7 @@ přidají s `Ctrl`.
 | Výběr | `D` přidá |
 |---|---|
 | úsečka, dva uzly, uzel a střed oblouku | délku nebo vzdálenost |
-| uzel nebo oblouk a úsečka, dvě rovnoběžky | kolmou vzdálenost |
+| uzel nebo oblouk a úsečka, dvě nenavazující rovnoběžky | kolmou vzdálenost |
 | dvě úsečky | úhel |
 | oblouk | rádius |
 
@@ -113,8 +113,8 @@ nebo vazbu. Vodorovná a svislá kóta mají v kartě vlastní tlačítka.
 | leží na | • | uzel a hrana |
 | pevný uzel | ■ | uzel |
 
-*Najít vazby v kresbě* doplní vodorovné, svislé, tečné, soustředné, rovnoběžné a kolmé hrany a stejné rádiusy, které
-obrys už má. **Po importu z CADu** je to nejrychlejší cesta:
+*Najít vazby v kresbě* doplní vodorovné, svislé, tečné a soustředné hrany, rovnoběžné a kolmé šikmé hrany
+a stejné rádiusy, které obrys už má. **Po importu z CADu** je to nejrychlejší cesta:
 najděte vazby, přidejte kótu tloušťky a šířky a profil měňte čísly.
 
 - Dokud obrys nic nedrží, ani pevný uzel, ani souřadnice zadaná výrazem, stojí na místě jeho první uzel.
@@ -127,8 +127,9 @@ najděte vazby, přidejte kótu tloušťky a šířky a profil měňte čísly.
 
 *Rozmístit v řadě* opakuje díl podél hrany, na které je ukotvený, podél celé strany čáry nebo v přímém směru. Zadává se
 počet, rozteč nebo obojí. Samotný počet díly rozmístí rovnoměrně, samotná rozteč jich vloží, kolik se vejde.
+Mimo hranu je potřeba obojí. Nejvíc jde vložit 1000 kusů.
 
-Klik vybere jeden kus. Ten jde posunout, vynechat nebo osamostatnit. Tažení posouvá celou řadu.
+Klik vybere jeden kus. Každý kromě prvního jde posunout, vynechat nebo osamostatnit. Tažení posouvá celou řadu.
 
 ## Sjednocení, odečtení a průnik
 
@@ -145,7 +146,8 @@ spojené i volné díly.
 - Program najde roviny, ve kterých křivky leží. Kolmo k ose X je v průřezu vodorovně Y a svisle Z, kolmo k Y vodorovně
   X, kolmo k Z svisle Y. Souřadnice zůstanou z CADu, jde je i přesunout do počátku.
 - Uzavřené smyčky se vloží jako volné tvary i s dírami, otevřené jako čáry s tloušťkou.
-- Konce do 0,002 mm od sebe jsou jeden bod. Větší mezera se ukáže s velikostí a spojí se až na pokyn. Mezera do 0,1 mm se zavře posunutím konce, větší
+- Konce do 0,002 mm od sebe jsou jeden bod. Větší mezera se spojí až na pokyn; její velikost se ukáže, když
+  je kratší než desetina obrysu. Mezera do 0,1 mm se zavře posunutím konce, větší
   přemostí úsečka.
 - Úsečky, kružnice a elipsy se převedou přesně, spliny se nahradí s přesností 0,001 mm.
 - Těleso se neřeže. Použije se rovina, ve které leží jeho hrany, třeba čelní plocha.
@@ -168,7 +170,8 @@ licenci na export IGES nebo STEP a původní díl nemění. Přímo v CATII zat�
   *skutečné plochy* v kartě překryvy sjednotí. Do BEAMERu jdou vždy skutečné plochy.
 - Pruty se převezmou, když soubor popisuje rozměry průřezu: PBARL, PBEAML, PTUBE a knihovní průřezy Abaqusu.
 - Co převzít nejde, dialog vypíše s počtem prvků a důvodem. Pružiny, spoje, tuhé a hmotné prvky vynechá bez hlášení.
-- Rovina procházející uzly sítě bere prvky ze strany menších souřadnic, každou skořepinu tedy jednou.
+- Rovina procházející uzly sítě bere prvky ze strany menších souřadnic, žádnou skořepinu tedy dvakrát.
+  Skořepiny ležící přímo v rovině se neřežou.
 - Prvek šikmý k rovině má v řezu svou skutečnou tloušťku, ne větší. Dialog na šikmý řez upozorní.
 - Tloušťka laminátu je součet vrstev; různou tuhost vrstev průřez nezohledňuje.
 
@@ -198,9 +201,9 @@ Dole v panelu jde zadat **vlastní osu** a získat momenty k ní. *Kopírovat* v
 **Spojené a volné díly.** Dva plechy 60 × 2 na sobě mají IT 313 mm⁴ jako volné a 1226 mm⁴ jako jeden kus. Jsou to
 dvě idealizované meze, tuhost nýtů program nezná.
 
-**Metoda.** Plocha a momenty se integrují z přesných křivek. U operací a překrývajících se dílů z mnohoúhelníku
-s odchylkou do 0,001 mm. Krut a smyk se počítají konečnými prvky pro ν = 0. Dlouhé tenké stěny a sítě z řezu modelem se
-počítají po střednicích, panel to v nadpisu uvádí. Střednicový výpočet nezahrnuje materiál navíc v koutech.
+**Metoda.** Plocha a momenty se integrují z přesných křivek. U operací a překrývajících se dílů z jemného
+mnohoúhelníku. Krut a smyk se počítají konečnými prvky pro ν = 0. Dlouhé tenké průřezy se známou střednicí
+a sítě z řezu modelem se počítají po střednicích, pokud to jde; nadpis v panelu to uvádí pro spojený průřez. Střednicový výpočet nezahrnuje materiál navíc v koutech.
 
 Co spočítat nejde, je označené *nespočteno* a důvod je v bublině. Střed smyku, Iω a smykové plochy mají smysl jen pro
 průřez spojený v jeden celek.
@@ -220,7 +223,7 @@ díly, ne dva konce téže čáry.
 
 ## Soubory
 
-- **`.sect`** je čitelný JSON s celým zadáním i výsledným obrysem. Starší verze souborů se načtou, novější
+- **`.sect`** je čitelný JSON s celým zadáním a, pokud průřez nemá chybu, i výsledným obrysem. Starší verze souborů se načtou, novější
   verze formátu se odmítne.
 - **BEAMER** načte `.sect` přímo. *Soubor → Uložit pro BEAMER* uloží jen výsledný obrys; volba pod tím
   rozhoduje, zda se dotýkající se díly uloží jako jedno těleso.

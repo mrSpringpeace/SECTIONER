@@ -29,7 +29,7 @@ The section is a stringer: an angle 40 × 40 × 4 mm with a strap 30 mm wide on 
 = The angle
 
 + Under #ui("Parameters") press #ui("+ Add parameter"). Name it `t1` and give it the value 3.
-+ In the shape toolbar click #ui("Extruded L"). The first part lands at the origin and its card opens.
++ In the shape toolbar click #ui("Extruded L"). The first part lands at the origin and its card opens. Set its #ui("reference point") to #ui("heel") and y and z to 0.
 + Write the dimensions: height h 40, width b 40, web thickness tw 4, flange thickness tf 4, fillet radius r1 4. Confirm each with #kbd("Enter").
 
 The results on the right follow every change. The radius of the toes is empty in the card, which means that it equals the thickness, as the hint in the field says.
@@ -38,7 +38,7 @@ The results on the right follow every change. The radius of the toes is empty in
 
 + Click #ui("Rectangle"). The new part follows the cursor. Press #kbd("R") to turn it upright and bring it to the outside of the web. It snaps to the edge; a click puts it down.
 + In the card write the width b 30 and the height h `t1`. The field shows the value of the expression next to it.
-+ Insert the second rectangle in the same way on the outside of the first strap, and give it the width 25 and the height 2.
++ Insert the second rectangle in the same way on the outer edge of the first strap, which is the top edge of that rectangle, and give it the width 25 and the height 2.
 + In the card of each strap set the #ui("reference point") to the middle of its bottom edge, #ui("along, measure") to #ui("from the middle"), and #ui("along"), #ui("out") and #ui("rotation °") to 0 with #ui("measure rotation from the edge") ticked. The straps are then centred and lie flat.
 
 The card now says that the strap is measured from an edge of the angle. This is an anchor, not only a position: when the part below changes, the strap moves with it.

@@ -83,10 +83,10 @@ section from STEP and a fuselage section from Nastran.
 
 ## How it works
 
-Area and moments are integrated along the exact curves, or from polygons within 0.001 mm where parts overlap or take
-part in an operation. Torsion, the shear centre and the shear areas are solved by finite elements on six-node triangles,
-on successively finer meshes until the result settles. Long thin walls are solved along their midlines, which the heading
-of the results states. The torsion constant is given for two idealized limits, parts joined into one body and loose
+Area and moments are integrated along the exact curves, or from fine polygons where parts overlap or take part in an
+operation. Torsion, the shear centre and the shear areas are solved by finite elements on six-node triangles,
+on successively finer meshes until the result settles. Long thin sections with known midlines are solved along them; the
+heading of the results says so. The torsion constant is given for two idealized limits, parts joined into one body and loose
 parts; the stiffness of rivets is not modelled.
 
 | Case | By hand | SECTIONER |

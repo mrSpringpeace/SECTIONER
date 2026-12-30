@@ -48,7 +48,7 @@ edge of another part. Dragging sets the anchor by itself, the card takes exact v
 - **Measure rotation from the edge** turns the part together with the edge it lies on.
 - The target button picks the reference point or the target on the canvas.
 - **Custom points** give a part more places to grab or to anchor to, such as a rivet axis.
-- **Free movement** releases the part from the others and the others from it, and keeps it from snapping.
+- **Free movement** releases the part from the others and the others from it, and keeps it from snapping to parts.
 
 Type a number while dragging to give an exact distance; `Tab` switches fields. `Alt` disables snapping for the moment,
 `Shift` keeps the direction.
@@ -59,7 +59,7 @@ Dimensions, positions and coordinates accept expressions: `2*t+1`, `h/2-r`, `sqr
 `sqrt`, `abs`, `sin`, `cos`, `tan` (in degrees) and `pi`. A decimal comma and a decimal point both work.
 
 Parameters are created at the bottom below the part card and may depend on each other. Renaming a parameter updates all
-expressions. Dragging does not change a position given by an expression.
+expressions of the section, but not the fields of the custom axis. Dragging does not change a position given by an expression.
 
 ## Free shape and line with thickness
 
@@ -67,7 +67,7 @@ expressions. Dragging does not change a position given by an expression.
 arc, then its end), `S` a smooth curve through the nodes. A typed number gives the offset from the last node.
 `Backspace` takes a node back, `Enter` finishes. *Shape → Draw a hole in the outline* adds a hole.
 
-Double-click a finished shape to **edit its nodes**: drag moves a node, a double-click on an edge inserts one, `A` and
+Double-click a finished outline or line to **edit its nodes** (convert other shapes to an outline first): drag moves a node, a double-click on an edge inserts one, `A` and
 `S` turn an edge into an arc or a smooth curve, `Delete` removes the node. `Esc` ends editing.
 
 A line takes a thickness and the side on which the material lies. Very sharp corners are bevelled.
@@ -99,7 +99,7 @@ Free shapes and lines can be driven by dimensions. While editing nodes, a click 
 | Selection | `D` adds |
 |---|---|
 | a straight edge, two nodes, a node and an arc centre | length or distance |
-| a node or arc and a straight edge, two parallel edges | normal distance |
+| a node or arc and a straight edge, two parallel edges that do not adjoin | normal distance |
 | two straight edges | angle |
 | an arc | radius |
 
@@ -116,11 +116,11 @@ the selected dimension or constraint. Horizontal and vertical dimensions have th
 | on edge | • | a node and an edge |
 | fixed node | ■ | a node |
 
-*Find constraints in the drawing* adds the horizontal, vertical, tangent, concentric, parallel and perpendicular edges
-and equal radii that the outline already has. **After a CAD import** this is the
+*Find constraints in the drawing* adds the horizontal, vertical, tangent and concentric edges, parallel and
+perpendicular slanted edges and equal radii that the outline already has. **After a CAD import** this is the
 fastest way: find the constraints, dimension the thickness and the width, and change the profile by numbers.
 
-- While nothing holds the outline, neither a fixed node nor an expression, its first node stays in place.
+- While nothing holds the outline, neither a fixed node nor a coordinate given by an expression, its first node stays in place.
 - A coordinate given by an expression is fixed; dimensions do not change it.
 - A dimension that contradicts the others or already follows from them is refused with the reason.
 - *Degrees of freedom left* is the number of independent dimensions still open.
@@ -130,8 +130,9 @@ fastest way: find the constraints, dimension the thickness and the width, and ch
 
 *Make array* repeats a part along the edge it is anchored to, along a whole side of a line or in a straight direction.
 Give the count, the pitch or both. The count alone spaces the parts evenly, the pitch alone inserts as many as fit.
+Away from an edge both are needed. The limit is 1000 pieces.
 
-A click selects one piece, which can be shifted, omitted or detached. Dragging moves the whole array.
+A click selects one piece. Every piece but the first can be shifted, omitted or detached. Dragging moves the whole array.
 
 ## Union, difference and intersection
 
@@ -149,7 +150,8 @@ separate parts.
 - The program finds the planes in which the curves lie. Normal to X, the section has Y across and Z up; normal to Y it
   has X across; normal to Z it has Y up. CAD coordinates are kept, or can be moved to the origin.
 - Closed loops become free shapes with holes, open ones lines with thickness.
-- Ends within 0.002 mm are one point. A larger gap is shown with its size and is joined only on request. A gap up to 0.1 mm is closed by
+- Ends within 0.002 mm are one point. A larger gap is joined only on request; its size is shown
+  when it is shorter than a tenth of the outline. A gap up to 0.1 mm is closed by
   moving the end, a larger one is bridged by a line.
 - Lines, circles and ellipses are converted exactly, splines are fitted to 0.001 mm.
 - Solids are not cut. The plane in which their edges lie is used, such as an end face.
@@ -175,7 +177,8 @@ window. Export Femap models to Nastran first.
   library sections.
 - Whatever cannot be taken over is listed with the number of elements and the reason. Springs, connectors, rigid and
   mass elements are left out without a message.
-- A plane through mesh nodes takes the elements on the side of smaller coordinates, so every shell once.
+- A plane through mesh nodes takes the elements on the side of smaller coordinates, so no shell twice. Shells lying in the plane
+  itself are not cut.
 - An element oblique to the plane has its true thickness in the cut, not a larger one. The dialog warns about oblique
   cuts.
 - The thickness of a laminate is the sum of its plies; their different stiffness is not considered.
@@ -207,9 +210,10 @@ for Excel.
 **Joined and separate parts.** Two 60 × 2 sheets on top of each other have IT 313 mm⁴ when loose and 1226 mm⁴ as one
 piece. These are two idealized limits; the program does not know the stiffness of rivets.
 
-**Method.** Area and moments are integrated along the exact curves; for operations and overlapping parts from a polygon
-within 0.001 mm. Torsion and shear are computed by finite elements for ν = 0. Long thin walls and networks cut from a
-model are computed along their midlines, which the heading in the panel states. The midline method leaves out the extra
+**Method.** Area and moments are integrated along the exact curves; for operations and overlapping parts from a fine
+polygon. Torsion and shear are computed by finite elements for ν = 0. Long thin sections with known midlines and
+networks cut from a model are computed along them where possible; the heading in the panel says so for the joined
+section. The midline method leaves out the extra
 material in corners.
 
 What cannot be computed is marked *not computed*, with the reason in a tooltip. The shear centre, Iω and shear areas make
@@ -230,7 +234,7 @@ not two ends of the same line.
 
 ## Files
 
-- **`.sect`** is readable JSON with the whole definition and the resulting outline. Older versions of the format load, a
+- **`.sect`** is readable JSON with the whole definition and, unless the section has an error, the resulting outline. Older versions of the format load, a
   newer version of the format is refused.
 - **BEAMER** reads `.sect` directly. *File → Save for BEAMER* stores only the resulting outline; the option below it
   decides whether touching parts are saved as one body.

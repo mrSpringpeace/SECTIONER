@@ -30,12 +30,12 @@
 
 - Plane cut through a Nastran or Abaqus model: shells with offsets, tapered thickness and laminates, beams with
   described sections, includes, coordinate systems, parts and instances
-- Elements that cannot be taken over are listed with their count and the reason
+- Structural elements that cannot be taken over are listed with their count and the reason
 - Wall network: a part made of nodes and walls, summed as length × thickness like in the solver or merged
   to real areas; the torsion of a summed network comes straight from its walls
 - Property thicknesses become parameters
 - Rectangular tube
-- Thin extruded profiles are analysed by midlines as well
+- Long thin extruded profiles can be analysed by midlines as well
 - Faster snapping next to parts with many edges
 - `.sect` version 4 for files with wall networks or rectangular tubes; older versions still load
 
