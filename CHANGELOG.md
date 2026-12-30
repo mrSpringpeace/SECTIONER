@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Sharp-cornered angle
 - Results of boolean operations are selected, moved, turned and positioned as a whole; double-click enters them
