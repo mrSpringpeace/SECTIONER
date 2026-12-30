@@ -7,11 +7,12 @@ co jde poskládat z profilů, plechů a volně kreslených tvarů. *(English sum
 
 ## Co umí
 
-- **Tvary:** obdélník, kruh, trubka, elipsa, úhelník s ostrými rohy, ohýbané L, U, Z a klobouk, tažené L, T, U, Z a I se zaoblenými kouty,
-  volný obrys s oblouky, spliny a dírami. Katalog 330 tažených profilů podle norem AND10133 až AND10138, do kterého
+- **Tvary:** obdélník, kruh, trubka kruhová i čtyřhranná, elipsa, úhelník s ostrými rohy, ohýbané L, U, Z
+  a klobouk, tažené L, T, U, Z a I se zaoblenými kouty, volný obrys s oblouky, spliny a dírami. Katalog 330 tažených profilů podle norem AND10133 až AND10138, do kterého
   jde přidat vlastní.
 - **Čára s tloušťkou:** potah nebo plech se nakreslí jako čára z úseček, oblouků a splinů a dostane tloušťku.
 - **Import z CADu:** křivky řezu ze STEP a IGES, z CATIE V5 i přímo z otevřeného dílu. Zůstanou upravitelné.
+- **Řez konečněprvkovým modelem:** ze vstupního souboru Nastranu nebo Abaqusu, skořepiny i pruty.
 - **Řada:** výztuhy rozmístěné podél hrany nebo celé strany potahu podle počtu nebo rozteče. Jednotlivý kus jde
   posunout, vynechat nebo osamostatnit.
 - **Skládání:** díl se myší přitáhne na hranu nebo bod jiného dílu a zůstane na něm ukotvený. Změna tloušťky
@@ -37,7 +38,8 @@ SECTIONER.bat
 ```
 
 Příklady: podélník se třemi příložkami `examples/stringer.sect`, vana trupu s podlahou a výztuhami
-`examples/fuselage_tub.sect` a řez profilem křídla k importu `examples/wing_section.stp`.
+`examples/fuselage_tub.sect`, řez profilem křídla k importu `examples/wing_section.stp` a úsek trupu pro Nastran
+`examples/fuselage_section.bdf`.
 
 ## Import z CADu
 
@@ -54,6 +56,24 @@ Příklady: podélník se třemi příložkami `examples/stringer.sect`, vana tr
 **CATIA V5:** *Soubor → Uložit makro pro CATIA V5* uloží soubor `SECTIONER.CATScript`. V CATII vyberte křivky řezu,
 skicu nebo geometrický set a makro spusťte přes *Tools › Macro › Macros*. Otevřený SECTIONER si křivky převezme sám.
 Makro potřebuje licenci na export IGES nebo STEP a původní díl nemění. Přímo v CATII zatím nebylo vyzkoušené.
+
+## Řez modelem z Nastranu nebo Abaqusu
+
+*Soubor → Řez modelem z Nastranu nebo Abaqusu* (`Ctrl+Shift+I`), nebo přetáhnout soubor `.bdf`, `.nas`, `.dat`
+či `.inp` do okna. Model z Femapu se nejdřív vyexportuje do Nastranu.
+
+- Zadává se rovina kolmá k ose nebo s vlastní normálou, její poloha a jednotky souboru. Seznam ukazuje proříznuté
+  vlastnosti, každou jde vypnout, i klikem v náhledu.
+- Ze skořepin vznikne *síť stěn*: střednice a tloušťky. Tloušťka každé vlastnosti je parametr průřezu, třeba `t101`,
+  a jde po vložení měnit.
+- Plocha a momenty sítě jsou součet stěn délka × tloušťka bez slučování překryvů, stejně jako v řešiči. Přepínač
+  *skutečné plochy* na kartě dílu překryvy sjednotí. Do BEAMERu jdou skutečné plochy.
+- Pruty se převezmou, když soubor popisuje rozměry průřezu: PBARL, PBEAML, PTUBE a knihovní průřezy Abaqusu.
+- Co převzít nejde, dialog vypíše s počtem prvků a důvodem: PBAR a PBEAM bez rozměrů, objemové prvky, smykové
+  panely, prvky skoro rovnoběžné s rovinou.
+- Rovina v uzlech sítě bere prvky ze strany menších souřadnic, každou skořepinu tedy jednou.
+- Prvek šikmý k rovině má v řezu svou skutečnou tloušťku, ne větší. Dialog na šikmý řez upozorní.
+- Tloušťka laminátu je součet vrstev; různou tuhost vrstev průřez nezohledňuje.
 
 ## Ovládání
 
@@ -85,9 +105,10 @@ Testy: `python -m pip install -r requirements-dev.txt` a `python -m pytest`.
 Section properties of built-up cross-sections, aimed at aircraft structures. Parts are dragged onto each
 other and stay anchored to the edge or point they were dropped on; every dimension accepts an expression.
 Includes bent and extruded profiles, the AND10133–AND10138 extrusion catalogue, free outlines, lines
-with thickness, STEP and IGES import, a CATIA V5 macro, arrays of stiffeners along a skin, boolean operations, torsion and shear-centre analysis by finite
-elements or wall midlines, and export to BEAMER. The interface
-switches to English in *Zobrazení → Jazyk / Language*. Verify all results independently before use.
+with thickness, STEP and IGES import, a CATIA V5 macro, plane cuts through Nastran and Abaqus shell and beam
+models, arrays of stiffeners along a skin, boolean operations, torsion and shear-centre analysis by finite
+elements or wall midlines, and export to BEAMER. The interface switches to English in
+*Zobrazení → Jazyk / Language*. Verify all results independently before use.
 
 ## Licence
 

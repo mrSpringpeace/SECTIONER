@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- Plane cut through a Nastran or Abaqus model: shells with offsets, tapered thickness and laminates, beams with
+  described sections, includes, coordinate systems, parts and instances
+- Elements that cannot be taken over are listed with their count and the reason
+- Wall network: a part made of nodes and walls, summed as length × thickness like in the solver or merged
+  to real areas; its torsion comes straight from the network
+- Property thicknesses become parameters
+- Rectangular tube
+- Thin extruded profiles are analysed by midlines as well
+- Faster snapping next to parts with many edges
+- `.sect` version 4 for files with wall networks or rectangular tubes; older versions still load
+
 ## 0.3.0
 
 - Import of section curves from STEP and IGES: lines, circles, ellipses and splines, in any unit
