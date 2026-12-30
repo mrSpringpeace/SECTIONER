@@ -407,4 +407,4 @@ def test_example_model_is_complete():
     path = Path(__file__).parent.parent / "examples" / "fuselage_section.bdf"
     found, doc, _ = section(read_fem(path), 300.0)
     assert found.missed == [] and set(doc.parameters) == {"t101", "t102"}
-    assert [p.name for p in doc.parts.values()][0].startswith("Potah")
+    assert [p.name for p in doc.parts.values()][0].startswith("Skin")

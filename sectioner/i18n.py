@@ -1,14 +1,15 @@
-"""Čeština a angličtina. Zdrojové texty jsou české, ``tr`` je podle volby přeloží."""
+"""Angličtina a čeština. Zdrojové texty jsou české, ``tr`` je podle volby přeloží."""
 from __future__ import annotations
 
 from .i18n_en import EN
 
-_language = "cs"
+DEFAULT = "en"
+_language = DEFAULT
 
 
 def set_language(code: str) -> None:
     global _language
-    _language = "en" if code == "en" else "cs"
+    _language = code if code in ("cs", "en") else DEFAULT
 
 
 def language() -> str:

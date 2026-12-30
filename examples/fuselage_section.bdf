@@ -1,14 +1,14 @@
-$ Úsek trupu: potah, podélníky Z, přepážky a dva podlahové nosníky. Délky v mm, osa trupu je X.
+$ Fuselage section: skin, Z stringers, frames and two floor beams. Lengths in mm, fuselage axis X.
 SOL 101
 CEND
 BEGIN BULK
-$HMNAME PROP                101"Potah"
+$HMNAME PROP                101"Skin"
 PSHELL,101,1,1.2,1,,1
-$HMNAME PROP                102"Podelniky"
+$HMNAME PROP                102"Stringers"
 PSHELL,102,1,1.6,1,,1
-$ Femap Property 103 : Prepazka
+$ Femap Property 103 : Frame
 PSHELL  103     1       2.0     1               1
-$HMNAME PROP                104"Podlahove nosniky"
+$HMNAME PROP                104"Floor beams"
 PBARL,104,1,,I
 ,60.0,40.0,40.0,3.0,4.0,4.0
 MAT1,1,72000.,,0.33

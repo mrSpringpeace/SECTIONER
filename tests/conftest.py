@@ -28,6 +28,15 @@ class IdleWorker:
         self.job = None
 
 
+@pytest.fixture(autouse=True)
+def czech():
+    """Testy porovnávají zdrojové texty, program sám začíná anglicky."""
+    from sectioner.i18n import set_language
+    set_language("cs")
+    yield
+    set_language("cs")
+
+
 @pytest.fixture(scope="session")
 def app():
     from PySide6.QtWidgets import QApplication
@@ -42,7 +51,9 @@ def worker():
 @pytest.fixture
 def session(app, worker, tmp_path, monkeypatch):
     from sectioner.gui.session import Session
+    from sectioner.gui.settings import Settings
     monkeypatch.setenv("SECTIONER_CONFIG", str(tmp_path / "config"))
+    Settings().set("language", "cs")
     s = Session(worker)
     yield s
     s.close()

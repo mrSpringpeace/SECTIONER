@@ -675,4 +675,10 @@ EN: dict[str, str] = {
     "Vana trupu": "Fuselage tub",
     "Řez křídlem ze STEP": "Wing section from STEP",
     "Úsek trupu z Nastranu": "Fuselage section from Nastran",
+    "Podélník": "Stringer",
+    "Příložka": "Strap",
+    "Potah": "Skin",
+    "Podlaha": "Floor",
+    "Z výztuha": "Z stiffener",
+    "Lem": "Edge angle",
 }

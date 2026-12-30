@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..i18n import set_language, tr
+from ..i18n import DEFAULT, set_language, tr
 from ..io.beamer import save_beamer
 from ..io.cad import SUFFIXES, CadError, read_cad
 from ..io.catalog import CatalogItem, load_catalog, save_user_item
@@ -54,10 +54,20 @@ THEMES = {"grey": "Šedý", "light": "Světlý", "dark": "Tmavý", "system": "Po
 EXAMPLE_DIR = Path(__file__).parent.parent.parent / "examples"
 EXAMPLES = {"stringer.sect": "Podélník s příložkami", "fuselage_tub.sect": "Vana trupu",
             "wing_section.stp": "Řez křídlem ze STEP", "fuselage_section.bdf": "Úsek trupu z Nastranu"}
+EXAMPLE_PARTS = ["Podélník", "Příložka", "Potah", "Podlaha", "Klobouk", "Z výztuha", "Lem"]
 
 
 def source_texts() -> list[str]:
-    return [*THEMES.values(), *EXAMPLES.values()]
+    return [*THEMES.values(), *EXAMPLES.values(), *EXAMPLE_PARTS]
+
+
+def load_example(path: Path) -> Document:
+    """Příklad s názvy dílů v jazyce programu."""
+    doc = load_sect(path)
+    for part in doc.parts.values():
+        word, space, number = part.name.rpartition(" ")
+        part.name = tr(word) + space + number if number.isdigit() else tr(part.name)
+    return doc
 
 
 class MainWindow(QMainWindow):
@@ -65,7 +75,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = Settings()
         self.session = session or Session(parent=self)
-        set_language(self.settings.text("language", "cs"))
+        set_language(self.settings.text("language", DEFAULT))
         self.session.joined_export = self.settings.flag("joined_export")
         self.setAcceptDrops(True)
         self.resize(1360, 860)
@@ -274,7 +284,8 @@ class MainWindow(QMainWindow):
         menu.addActions([self.act_fit, self.act_grid, self.act_grid_step, self.act_snap, self.act_marks])
         menu.addSeparator()
         self._choices(menu.addMenu(tr("Motiv")), "theme", {k: tr(v) for k, v in THEMES.items()}, "grey")
-        self._choices(menu.addMenu("Jazyk / Language"), "language", {"cs": "Čeština", "en": "English"}, "cs")
+        self._choices(menu.addMenu("Jazyk / Language"), "language", {"en": "English", "cs": "Čeština"},
+                      DEFAULT)
         bar.addMenu(tr("Nápověda")).addActions([self.act_manual, self.act_about])
 
         top = QToolBar(tr("Hlavní lišta"), objectName="top", movable=False)
@@ -312,7 +323,7 @@ class MainWindow(QMainWindow):
         self.settings.set(key, value)
         self.finish_editing()
         self.canvas.set_tool()
-        set_language(self.settings.text("language", "cs"))
+        set_language(self.settings.text("language", DEFAULT))
         self._apply_theme()
         self._remember_layout()
         self._build()
@@ -668,7 +679,7 @@ class MainWindow(QMainWindow):
         if path.suffix != ".sect":
             self.session.reset()
             return self.open_any(path)
-        self.session.reset(load_sect(path))
+        self.session.reset(load_example(path))
         self.canvas.fit()
         return True
 

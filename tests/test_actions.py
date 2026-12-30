@@ -246,3 +246,16 @@ def test_example_opens_as_an_unsaved_copy(session, window):
     assert window.open_example(EXAMPLE_DIR / "stringer.sect")
     assert session.path is None and len(session.document.parts) == 4 and not session.history.is_dirty
     assert set(EXAMPLES) == {p.name for p in EXAMPLE_DIR.iterdir()}
+
+
+def test_program_starts_in_english_with_english_examples(session, monkeypatch, tmp_path):
+    monkeypatch.setenv("SECTIONER_CONFIG", str(tmp_path / "fresh"))
+    w = MainWindow(session)
+    assert w.menuBar().actions()[0].text() == "File" and w.act_open.text() == "Open…"
+    w.open_example(EXAMPLE_DIR / "stringer.sect")
+    assert [p.name for p in session.document.parts.values()] == ["Stringer", "Strap 1", "Strap 2", "Strap 3"]
+    w.open_example(EXAMPLE_DIR / "fuselage_tub.sect")
+    assert all(p.name.isascii() for p in session.document.parts.values())
+    session.reset()
+    w.close()
+    w.deleteLater()

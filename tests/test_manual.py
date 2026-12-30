@@ -16,12 +16,6 @@ ROOT = Path(__file__).parent.parent
 LANGUAGES = pytest.mark.parametrize("lang", ["cs", "en"])
 
 
-@pytest.fixture(autouse=True)
-def czech():
-    yield
-    set_language("cs")
-
-
 def text(lang):
     return manual_file(lang).read_text(encoding="utf-8")
 
