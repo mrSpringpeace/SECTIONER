@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
-from sectioner.gui.main_window import MainWindow
+from sectioner.gui.main_window import EXAMPLE_DIR, EXAMPLES, MainWindow
 from sectioner.io.catalog import load_catalog
 from sectioner.model.document import GeomRef
 
@@ -240,3 +240,9 @@ def test_edit_actions_follow_the_selection(session, window):
     window.canvas.setFocus()
     window.select_all()
     assert session.selection == ["b"]
+
+
+def test_example_opens_as_an_unsaved_copy(session, window):
+    assert window.open_example(EXAMPLE_DIR / "stringer.sect")
+    assert session.path is None and len(session.document.parts) == 4 and not session.history.is_dirty
+    assert set(EXAMPLES) == {p.name for p in EXAMPLE_DIR.iterdir()}

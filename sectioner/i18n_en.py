@@ -662,4 +662,17 @@ EN: dict[str, str] = {
         "{rule} already follows from the other dimensions and constraints.",
     "Úhel dvou úseček je od 0 do 180°, úsečky a vodorovné osy od −90 do 90°.":
         "The angle of two edges is 0 to 180°, of an edge and the horizontal axis −90 to 90°.",
+    "Manuál": "Manual",
+    "Hledat v manuálu": "Search the manual",
+    "V manuálu to není.": "Not found in the manual.",
+    "V programu nastala neočekávaná chyba.": "An unexpected error occurred in the program.",
+    "Výsledky mohou být neúplné. Uložte si průřez pod jiným jménem a program spusťte znovu.":
+        "The results may be incomplete. Save the section under another name and restart the program.",
+    "Podrobnosti jsou v souboru {path}.": "Details are in the file {path}.",
+    "Licence použitých knihoven": "Licences of the libraries used",
+    "Příklady": "Examples",
+    "Podélník s příložkami": "Stringer with straps",
+    "Vana trupu": "Fuselage tub",
+    "Řez křídlem ze STEP": "Wing section from STEP",
+    "Úsek trupu z Nastranu": "Fuselage section from Nastran",
 }

@@ -28,6 +28,7 @@ from ..io.cad import SUFFIXES, CadError, read_cad
 from ..io.catalog import CatalogItem, load_catalog, save_user_item
 from ..io.clip import copy_parts, paste_parts
 from ..io.femfile import FEM_SUFFIXES, FemError, read_fem
+from ..io.sect import load_sect
 from ..model.document import OUTLINE, Document, Operation, Part, Placement, part_of, piece_id
 from ..model.edit import delete_operation, set_free
 from ..model.resolve import resolve
@@ -40,6 +41,7 @@ from .fem_dialog import FemDialog
 from .fields import CommitField
 from .icons import action_icon, shape_icon
 from .inbox import MACRO, Inbox
+from .manual import ManualWindow
 from .operation_card import OPERATIONS
 from .parts_panel import PartsPanel
 from .results_panel import ResultsPanel
@@ -49,10 +51,13 @@ from .tools import InsertTool, PickTool
 
 _Dialog = TypeVar("_Dialog", CadDialog, FemDialog)
 THEMES = {"grey": "Šedý", "light": "Světlý", "dark": "Tmavý", "system": "Podle Windows"}
+EXAMPLE_DIR = Path(__file__).parent.parent.parent / "examples"
+EXAMPLES = {"stringer.sect": "Podélník s příložkami", "fuselage_tub.sect": "Vana trupu",
+            "wing_section.stp": "Řez křídlem ze STEP", "fuselage_section.bdf": "Úsek trupu z Nastranu"}
 
 
 def source_texts() -> list[str]:
-    return list(THEMES.values())
+    return [*THEMES.values(), *EXAMPLES.values()]
 
 
 class MainWindow(QMainWindow):
@@ -69,6 +74,7 @@ class MainWindow(QMainWindow):
         self.session.changed.connect(self._on_changed)
         self.session.selection_changed.connect(self._on_selection)
         self.session.refused.connect(self.show_message)
+        self._manual: ManualWindow | None = None
         self.inbox = Inbox(self)
         self.inbox.received.connect(self._from_catia)
         geometry = self.settings.raw("geometry")
@@ -112,7 +118,7 @@ class MainWindow(QMainWindow):
             self.split.addWidget(w)
         self.split.setStretchFactor(1, 1)
         self.split.setCollapsible(1, False)
-        self.split.setSizes([360, 690, 330])
+        self.split.setSizes([360, 620, 380])
         state = self.settings.raw("split")
         if state:
             self.split.restoreState(state)
@@ -218,6 +224,7 @@ class MainWindow(QMainWindow):
         self.ops = {kind: a(tr(label), lambda kind=kind: self.combine(kind), icon=kind)
                     for kind, label in OPERATIONS.items()}
         self.act_split = a(tr("Rozpadnout operaci"), self.split_operation)
+        self.act_manual = a(tr("Manuál"), self.show_manual, std.HelpContents)
         self.act_about = a(tr("O programu"), self.about)
         self.shape_actions = {}
         for key, shape in SHAPES.items():
@@ -230,6 +237,10 @@ class MainWindow(QMainWindow):
         menu.addActions([self.act_new, self.act_open])
         self.recent = menu.addMenu(tr("Naposledy otevřené"))
         self.recent.aboutToShow.connect(self._fill_recent)
+        examples = menu.addMenu(tr("Příklady"))
+        for name, label in EXAMPLES.items():
+            action = examples.addAction(tr(label), lambda name=name: self.open_example(EXAMPLE_DIR / name))
+            action.setEnabled((EXAMPLE_DIR / name).is_file())
         menu.addActions([self.act_save, self.act_save_as])
         menu.addSeparator()
         menu.addActions([self.act_import, self.act_fem, self.act_macro])
@@ -264,7 +275,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         self._choices(menu.addMenu(tr("Motiv")), "theme", {k: tr(v) for k, v in THEMES.items()}, "grey")
         self._choices(menu.addMenu("Jazyk / Language"), "language", {"cs": "Čeština", "en": "English"}, "cs")
-        bar.addMenu(tr("Nápověda")).addAction(self.act_about)
+        bar.addMenu(tr("Nápověda")).addActions([self.act_manual, self.act_about])
 
         top = QToolBar(tr("Hlavní lišta"), objectName="top", movable=False)
         top.setIconSize(QSize(20, 20))
@@ -650,6 +661,17 @@ class MainWindow(QMainWindow):
         self.canvas.fit()
         return True
 
+    def open_example(self, path: Path) -> bool:
+        """Příklad se otevře jako nový neuložený průřez, takže zůstane pro příště beze změny."""
+        if not self.may_discard():
+            return False
+        if path.suffix != ".sect":
+            self.session.reset()
+            return self.open_any(path)
+        self.session.reset(load_sect(path))
+        self.canvas.fit()
+        return True
+
     def import_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, tr("Importovat STEP nebo IGES"), self._cad_folder(),
                                               tr("Soubory z CADu") + " (*.stp *.step *.igs *.iges)")
@@ -798,10 +820,22 @@ class MainWindow(QMainWindow):
             return
         self.show_message(tr("Uloženo."))
 
+    def show_manual(self) -> None:
+        """Manuál vedle okna programu; znovu otevřený jen vystoupí dopředu."""
+        if self._manual is None or not self._manual.isVisible():
+            self._manual = ManualWindow(self)
+            self._manual.show()
+        self._manual.raise_()
+        self._manual.activateWindow()
+
     def about(self) -> None:
-        QMessageBox.about(self, "SECTIONER", f"<b>SECTIONER {__version__}</b><p>" + tr(
+        text = f"<b>SECTIONER {__version__}</b><p>" + tr(
             "Průřezové charakteristiky složených průřezů.") + "</p><p>" + tr(
-            "Výsledky před použitím ověřte nezávislým výpočtem.") + "</p>")
+            "Výsledky před použitím ověřte nezávislým výpočtem.") + "</p>"
+        licenses = Path(__file__).parent.parent.parent / "THIRD_PARTY_LICENSES.txt"
+        if licenses.exists():
+            text += f'<p><a href="{licenses.as_uri()}">{tr("Licence použitých knihoven")}</a></p>'
+        QMessageBox.about(self, "SECTIONER", text)
 
     # ── události okna ───────────────────────────────────────────────────────
 
