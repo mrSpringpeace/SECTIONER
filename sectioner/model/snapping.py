@@ -136,9 +136,20 @@ def _dot(a: Pt, b: Pt) -> float:
 def _edge_to_edge(doc: Document, res: Resolved, grab: Grab, delta: Pt, others: list[str],
                   o: SnapOptions) -> Snap | None:
     best, found, bodies = math.inf, None, res.bodies
+    edges = res.parts[grab.part].edges
+    points = [p for e in edges.values() for p in (e.a, e.b)]
+    if not points:
+        return None
+    y0, z0 = (min(c) + d for c, d in zip(zip(*points, strict=True), delta, strict=True))
+    y1, z1 = (max(c) + d for c, d in zip(zip(*points, strict=True), delta, strict=True))
+    near = o.reach + PARALLEL * math.hypot(y1 - y0, z1 - z0)      # dál hrana dosednout nemůže
+    y0, z0, y1, z1 = y0 - near, z0 - near, y1 + near, z1 + near
     for pid in others:
         for host_name, host in bodies[pid].edges.items():
-            for name, mine in res.parts[grab.part].edges.items():
+            a, b = host.a, host.b
+            if max(a[0], b[0]) < y0 or min(a[0], b[0]) > y1 or max(a[1], b[1]) < z0 or min(a[1], b[1]) > z1:
+                continue
+            for name, mine in edges.items():
                 hit = _contact(mine, host, delta, o.reach)
                 if hit and abs(hit[0]) < best - 1e-9:
                     best, found = abs(hit[0]), (ref_to(pid, host_name), host, name, mine, hit)
