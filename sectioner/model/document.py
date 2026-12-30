@@ -74,6 +74,7 @@ class Part:
     placement: Placement = field(default_factory=Placement)
     points: list[CustomPoint] = field(default_factory=list)
     outline: Outline | None = None
+    free: bool = False             # tažením se neukotví ani na něj nic jiného
 
 
 @dataclass
@@ -83,6 +84,7 @@ class Operation:
     kind: Literal["union", "difference", "intersection"]
     target: str
     tools: list[str] = field(default_factory=list)
+    free: bool = False
 
 
 @dataclass

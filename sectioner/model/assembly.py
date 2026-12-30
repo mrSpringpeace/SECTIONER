@@ -25,11 +25,17 @@ class Assembly:
         self.parts = resolved.parts
         self.operations = {k: op for k, op in doc.operations.items() if k not in resolved.errors}
         self.accepted = {frozenset(pair) for pair in doc.accepted}
-        used = {i for op in self.operations.values() for i in (op.target, *op.tools)}
-        self.top = [i for i in (*self.parts, *self.operations) if i not in used]
+        self.owner = {i: op.id for op in self.operations.values() for i in (op.target, *op.tools)}
+        self.top = [i for i in (*self.parts, *self.operations) if i not in self.owner]
         self.anchors = {pid: p.placement for pid, p in doc.parts.items()
                         if pid in self.parts and p.placement.kind == "edge" and p.placement.target}
         self._fine: dict[str, BaseGeometry] = {}
+
+    def outer(self, item: str) -> str:
+        """Nejvyšší platná operace, do které díl patří, nebo díl sám."""
+        while item in self.owner:
+            item = self.owner[item]
+        return item
 
     def geometry(self, item: str, tol: Tol = fine) -> BaseGeometry:
         """Tvar dílu nebo výsledku operace."""
@@ -95,21 +101,15 @@ class Assembly:
     @cached_property
     def unsupported(self) -> list[str]:
         """Díly ukotvené na hranu v místě, kde operace materiál odebrala."""
-        owner: dict[str, str] = {}
-        for op in self.operations.values():
-            for i in (op.target, *op.tools):
-                owner[i] = op.id
         out = []
         for pid, placement in self.anchors.items():
             item = placement.target.part
-            if item not in owner or pid not in self.parts:
+            if item not in self.owner or pid not in self.parts:
                 continue
             edge = self.parts[item].edges[placement.target.name]
             d1, _ = edge.project(self.parts[pid].points[placement.ref], placement.datum)
             foot = Point(edge.frame(placement.datum, d1).origin)
-            while item in owner:
-                item = owner[item]
-            if self.geometry(item).distance(foot) > JOIN:
+            if self.geometry(self.outer(item)).distance(foot) > JOIN:
                 out.append(pid)
         return out
 

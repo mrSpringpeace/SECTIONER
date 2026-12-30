@@ -36,16 +36,16 @@ from ..model.edit import (
     rebase,
     rename_parameter,
     replace_outline,
+    set_free,
     set_placement,
 )
 from ..model.expr import is_valid_name
 from ..model.shapes import SHAPES
+from .card import Card
 from .fields import CommitField, ExprField, mark_invalid
-from .icons import action_icon
 from .labels import DATUMS, edge_label, point_label
+from .operation_card import OPERATIONS, OperationCard, free_tip
 from .session import Session
-
-OPERATIONS = {"union": "Sjednocení", "difference": "Odečtení", "intersection": "Průnik"}
 
 
 def source_texts() -> list[str]:
@@ -190,14 +190,12 @@ class OutlineText(QPlainTextEdit):
             super().keyPressEvent(e)
 
 
-class PartCard(QWidget):
+class PartCard(Card):
     """Rozměry, poloha a body jednoho dílu."""
-    pick_requested = Signal(str, bool, object)     # díl, vlastní bod?, co s ukázaným místem
 
     def __init__(self, session: Session, colors: Callable[[], dict]):
-        super().__init__()
+        super().__init__(colors)
         self.session = session
-        self._colors = colors
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(8, 4, 8, 8)
         self._body: QWidget | None = None
@@ -206,6 +204,10 @@ class PartCard(QWidget):
         session.changed.connect(self.refresh)
         session.selection_changed.connect(self.refresh)
         self.refresh()
+
+    @property
+    def item(self) -> str | None:
+        return self.part_id
 
     # ── sestavení ───────────────────────────────────────────────────────────
 
@@ -267,31 +269,6 @@ class PartCard(QWidget):
             self._row += 1
         self._grid.setRowStretch(self._row, 1)
 
-    def _title(self, text: str) -> None:
-        self._grid.addWidget(QLabel(text, objectName="groupTitle"), self._row, 0, 1, 3)
-        self._row += 1
-
-    def _add(self, label: str, widget: QWidget, extra: QWidget | None = None) -> None:
-        self._grid.addWidget(QLabel(label), self._row, 0)
-        self._grid.addWidget(widget, self._row, 1, 1, 1 if extra else 2)
-        if extra:
-            self._grid.addWidget(extra, self._row, 2)
-        self._row += 1
-
-    def _pick_button(self, own: bool, tip: str, done: Callable[[GeomRef, bool], None]) -> QToolButton:
-        button = QToolButton()
-        button.setIcon(action_icon("pick", self._colors(), 16))
-        button.setToolTip(tip)
-        button.clicked.connect(lambda: self.pick_requested.emit(self.part_id, own, done))
-        return button
-
-    def _combo(self, chosen: Callable[[str], None]) -> QComboBox:
-        box = QComboBox()
-        box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        box.setMinimumContentsLength(8)
-        box.activated.connect(lambda _i: chosen(box.currentData()))
-        return box
-
     def _placement_rows(self, kind: str) -> None:
         self._title(tr("Poloha"))
         self.ref = self._combo(lambda name: self._rebase(ref=name))
@@ -319,12 +296,14 @@ class PartCard(QWidget):
         if kind == "edge":
             self.relative = QCheckBox(tr("natočení měřit od hrany"))
             self.relative.clicked.connect(lambda on: self._rebase(relative_angle=on))
-            self._grid.addWidget(self.relative, self._row, 0, 1, 3)
-            self._row += 1
+            self._add_wide(self.relative)
         self.mirror = QCheckBox(tr("zrcadlit"))
         self.mirror.clicked.connect(lambda on: self._set_place(mirror=on))
-        self._grid.addWidget(self.mirror, self._row, 0, 1, 3)
-        self._row += 1
+        self._add_wide(self.mirror)
+        self.free = QCheckBox(tr("volný pohyb"))
+        self.free.setToolTip(free_tip())
+        self.free.clicked.connect(self._set_free)
+        self._add_wide(self.free)
 
     def _point_rows(self, points: list[CustomPoint]) -> None:
         self._title(tr("Vlastní body"))
@@ -384,14 +363,6 @@ class PartCard(QWidget):
     def _placement(self):
         return self._part().placement
 
-    @staticmethod
-    def _options(box: QComboBox, options: list[tuple[str, str]], chosen: str) -> None:
-        if [(box.itemText(i), box.itemData(i)) for i in range(box.count())] != options:
-            box.clear()
-            for label, key in options:
-                box.addItem(label, key)
-        box.setCurrentIndex(box.findData(chosen))
-
     def _fill(self) -> None:
         doc, res, part = self.session.document, self.session.resolved, self._part()
         p, values = part.placement, res.values
@@ -423,6 +394,7 @@ class PartCard(QWidget):
         self.d2.show_text(p.d2, values)
         self.angle.show_text(p.angle, values)
         self.mirror.setChecked(p.mirror)
+        self.free.setChecked(part.free)
         for c in part.points:
             self.point_fields[c.name, "name"].show_text(c.name)
             earlier = names[:names.index(c.name)] if c.name in names else [c.base]
@@ -470,6 +442,12 @@ class PartCard(QWidget):
         p = _swapped(self._placement(), **changes)
         self._change(tr("Poloha"), lambda d: set_placement(d, pid, p))
         self._fill_choices()
+
+    def _set_free(self, on: bool) -> None:
+        pid = self.part_id
+        self._change(tr("Volný pohyb"), lambda d: set_free(d, self.session.resolved, pid, on))
+        if self.part_id == pid:
+            self.free.setChecked(self._part().free)
 
     def _set_host(self, host: str) -> None:
         if not host:
@@ -653,13 +631,25 @@ class PartsPanel(QSplitter):
         super().__init__(Qt.Orientation.Vertical)
         self.tree = PartsTree(session)
         self.card = PartCard(session, colors)
+        self.operation = OperationCard(session, colors)
         self.parameters = ParameterPanel(session)
         self.addWidget(self.tree)
-        for w in (self.card, self.parameters):
+        cards = QWidget()
+        stack = QVBoxLayout(cards)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.addWidget(self.operation)
+        stack.addWidget(self.card, 1)
+
+        session.selection_changed.connect(self._switch)
+        self._switch()
+        for w in (cards, self.parameters):
             area = QScrollArea(widgetResizable=True)
             area.setWidget(w)
             self.addWidget(area)
         self.setChildrenCollapsible(False)
         self.setSizes([130, 480, 130])
+
+    def _switch(self) -> None:
+        self.card.setVisible(self.operation.op_id is None)
 
 

@@ -18,6 +18,7 @@ _LINES = {
     "grid": "M4 4h16v16H4z M4 9.3h16 M4 14.6h16 M9.3 4v16 M14.6 4v16",
     "snap": "M6 4v7a6 6 0 0 0 12 0V4h-4v7a2 2 0 0 1-4 0V4z M6 8h4 M14 8h4",
     "marks": "M12 3v18 M3 12h18 M12 8a4 4 0 1 0 0.01 0",
+    "duplicate": "M9 9h11v11H9z M15 9V4H4v11h5 M14.5 12v5 M12 14.5h5",
     "union": "M4 4h10v6h6v10H10v-6H4z",
     "difference": "M4 4h10v6h-4v4H4z M14 10h6v10H10v-6",
     "intersection": "M4 4h10v10H4z M10 10h10v10H10z M11 12h2 M11 13.2h2",

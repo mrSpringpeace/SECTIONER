@@ -160,7 +160,7 @@ def _part(r: _Reader) -> Part:
     return Part(r.text("id"), r.text("name"), r.text("kind"),
                 {k: dims.text(k) for k in dims.data} if dims else {}, _placement(r.child("placement")),
                 [CustomPoint(p.text("name"), p.text("base", "centroid"), p.text("dy", "0"), p.text("dz", "0"))
-                 for p in r.readers("points")], _outline(r.child("outline")))
+                 for p in r.readers("points")], _outline(r.child("outline")), r.flag("free"))
 
 
 def _by_key(items: list[tuple[str, Any]], where: str) -> dict[str, Any]:
@@ -188,7 +188,7 @@ def loads(text: str) -> Document:
     parts = _by_key([(p.id, p) for p in map(_part, m.readers("parts"))], "model.parts")
     operations = [Operation(r.text("id"), r.text("name"),
                             r.choice("kind", ("union", "difference", "intersection")),
-                            r.text("target"), r.texts("tools")) for r in m.readers("operations")]
+                            r.text("target"), r.texts("tools"), r.flag("free")) for r in m.readers("operations")]
     named = _by_key([(o.id, o) for o in operations], "model.operations")
     if set(named) & set(parts):
         raise _Reader.wrong("model.operations")

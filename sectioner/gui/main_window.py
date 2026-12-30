@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QSplitter,
     QToolBar,
@@ -24,14 +25,16 @@ from ..io.beamer import save_beamer
 from ..io.catalog import CatalogItem, load_catalog, save_user_item
 from ..io.clip import copy_parts, paste_parts
 from ..model.document import OUTLINE, Document, Operation, Part, Placement
-from ..model.edit import delete_operation
+from ..model.edit import delete_operation, set_free
+from ..model.resolve import resolve
 from ..model.shapes import SHAPES
 from . import theme
 from .canvas import Canvas
 from .catalog_dialog import CatalogDialog
 from .fields import CommitField
 from .icons import action_icon, shape_icon
-from .parts_panel import OPERATIONS, PartsPanel
+from .operation_card import OPERATIONS
+from .parts_panel import PartsPanel
 from .results_panel import ResultsPanel
 from .session import Session
 from .settings import Settings, catalog_dir
@@ -118,8 +121,10 @@ class MainWindow(QMainWindow):
         self.canvas.tool_changed.connect(self._on_tool)
         self.canvas.message.connect(self.show_message)
         self.canvas.placed.connect(self._focus_dims)
-        self.parts.card.pick_requested.connect(
-            lambda part, own, done: self.canvas.set_tool(PickTool(self.canvas, part, own, done)))
+        self.canvas.menu_requested.connect(self.show_menu)
+        for card in (self.parts.card, self.parts.operation):
+            card.pick_requested.connect(
+                lambda item, own, done: self.canvas.set_tool(PickTool(self.canvas, item, own, done)))
         for name in ("snap_enabled", "grid_enabled", "show_marks"):
             setattr(self.canvas, name, self.settings.flag(name))
         try:
@@ -171,11 +176,13 @@ class MainWindow(QMainWindow):
         self.act_copy = a(tr("Kopírovat díly"), self.copy, std.Copy, in_field=True)
         self.act_cut = a(tr("Vyjmout díly"), self.cut, std.Cut, in_field=True)
         self.act_paste = a(tr("Vložit díly"), self.paste, std.Paste, in_field=True)
-        self.act_duplicate = a(tr("Zdvojit"), self.duplicate, "Ctrl+D")
+        self.act_duplicate = a(tr("Zdvojit"), self.duplicate, "Ctrl+D", "duplicate")
         self.act_delete = a(tr("Smazat"), lambda: self._home().delete_selected())
         self.act_all = a(tr("Vybrat vše"), self.select_all, std.SelectAll, in_field=True)
         self.act_turn = a(tr("Otočit o 90°") + "\tR", lambda: self._home().turn_selected())
         self.act_mirror = a(tr("Zrcadlit") + "\tM", lambda: self._home().turn_selected(mirror=True))
+        self.act_free = a(tr("Volný pohyb"), self.toggle_free)
+        self.act_free.setCheckable(True)
         self.act_fit = a(tr("Zobrazit vše") + "\tF", self.canvas.fit, icon="fit")
         self.act_grid = a(tr("Mřížka"), lambda on: self._toggle("grid_enabled", on), "Ctrl+G", "grid",
                           self.settings.flag("grid_enabled"))
@@ -215,7 +222,7 @@ class MainWindow(QMainWindow):
         menu.addActions([self.act_cut, self.act_copy, self.act_paste, self.act_duplicate, self.act_delete,
                          self.act_all])
         menu.addSeparator()
-        menu.addActions([self.act_turn, self.act_mirror])
+        menu.addActions([self.act_turn, self.act_mirror, self.act_free])
         menu = bar.addMenu(tr("Vložit"))
         group = ""
         for key, shape in SHAPES.items():
@@ -239,7 +246,8 @@ class MainWindow(QMainWindow):
         top = QToolBar(tr("Hlavní lišta"), objectName="top", movable=False)
         top.setIconSize(QSize(20, 20))
         for group_ in ([self.act_new, self.act_open, self.act_save], [self.act_undo, self.act_redo],
-                       [*self.ops.values()], [self.act_fit, self.act_grid, self.act_snap, self.act_marks]):
+                       [self.act_duplicate], [*self.ops.values()],
+                       [self.act_fit, self.act_grid, self.act_snap, self.act_marks]):
             top.addActions(group_)
             top.addSeparator()
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, top)
@@ -273,6 +281,25 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._remember_layout()
         self._build()
+
+    def context_menu(self) -> QMenu:
+        """Nabídka pravého tlačítka podle toho, co je vybrané."""
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        if not self.session.selection:
+            menu.addActions([self.act_paste, self.act_all, self.act_fit])
+            return menu
+        menu.addActions([self.act_duplicate, self.act_copy, self.act_delete])
+        menu.addSeparator()
+        menu.addActions([self.act_turn, self.act_mirror, self.act_free])
+        shape = [a for a in (*self.ops.values(), self.act_split, self.act_nodes, self.act_hole) if a.isEnabled()]
+        if shape:
+            menu.addSeparator()
+            menu.addActions(shape)
+        return menu
+
+    def show_menu(self, where: QPoint) -> None:
+        self.context_menu().popup(where)
 
     # ── stav ────────────────────────────────────────────────────────────────
 
@@ -313,12 +340,14 @@ class MainWindow(QMainWindow):
             action.setEnabled(len(roots) >= 2)
         self.act_split.setEnabled(any(i in doc.operations for i in chosen))
         for action in (self.act_copy, self.act_cut, self.act_duplicate, self.act_delete, self.act_turn,
-                       self.act_mirror):
+                       self.act_mirror, self.act_free):
             action.setEnabled(bool(chosen))
+        self.act_free.setChecked(self._all_free())
         built = bool(one and one.id in self.session.resolved.parts)
         self.act_nodes.setEnabled(built and one.kind == OUTLINE)
         self.act_hole.setEnabled(built and one.kind == OUTLINE)
         self.act_to_catalog.setEnabled(built and one.kind != OUTLINE)
+        self._on_tool()
 
     def finish_editing(self) -> bool:
         """Potvrdí rozepsané hodnoty; False, když některou model nepřijal."""
@@ -423,6 +452,22 @@ class MainWindow(QMainWindow):
                     delete_operation(d, item)
         self.session.change(tr("Rozpad operace"), fn)
 
+    def _all_free(self) -> bool:
+        doc = self.session.document
+        return bool(self.session.selection) and all(
+            (doc.parts.get(i) or doc.operations[i]).free for i in self.session.selection)
+
+    def toggle_free(self) -> None:
+        """Odváže vybrané objekty od ostatních, nebo jim volný pohyb zase vypne."""
+        self.canvas.set_tool()
+        chosen, on = list(self.session.selection), not self._all_free()
+
+        def fn(d: Document) -> None:
+            for item in chosen:
+                set_free(d, resolve(d), item, on)
+        self.session.change(tr("Volný pohyb"), fn)
+        self.act_free.setChecked(self._all_free())
+
     def draw_hole(self) -> None:
         self.canvas.draw_outline(self.session.selection[0])
 
@@ -517,7 +562,8 @@ class MainWindow(QMainWindow):
                 if p.kind == "origin":
                     p.d1, p.d2 = _plus(p.d1, step), _plus(p.d2, -step)
         if not self.session.change(label, fn):
-            self.session.select(added)
+            asm = self.session.resolved.assembly
+            self.session.select(asm.outer(pid) for pid in added)
 
     def select_all(self) -> None:
         if not self._field_has_focus("selectAll"):

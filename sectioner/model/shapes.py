@@ -159,6 +159,17 @@ def _tube(d):
     return _round(d["d"] / 2, d["d"] / 2 - d["t"])
 
 
+def _angle(d):
+    h, b, t = d["h"], d["b"], d["t"]
+    tf = d.get("tf", t)
+    _need(b > t, "b", _too_small("b"))
+    _need(h > tf, "h", _too_small("h"))
+    return _outline([
+        _V(0, 0, "flange_out"), _V(b, 0, "flange_end"), _V(b, tf, "flange_in"),
+        _V(t, tf, "web_in"), _V(t, h, "web_end"), _V(0, h, "web_out"),
+    ], {"heel": (0, 0), "tip_h": (b, 0), "tip_v": (0, h)})
+
+
 def _ext_l(d):
     h, b, tw, tf, r1 = d["h"], d["b"], d["tw"], d["tf"], d["r1"]
     _need(b > tw, "b", _too_small("b"))
@@ -298,6 +309,9 @@ def _kinds() -> list[ShapeKind]:
         ShapeKind("rect", "Obdélník", basic, (DimDef("b", _B, 40), DimDef("h", _H, 3)), _rect),
         ShapeKind("circle", "Kruh", basic, (DimDef("d", "průměr", 20),), _circle),
         ShapeKind("tube", "Trubka", basic, (DimDef("d", "vnější průměr", 20), DimDef("t", _T, 2)), _tube),
+        ShapeKind("angle", "Úhelník L", basic,
+                  (DimDef("h", _H, 30), DimDef("b", _B, 30), DimDef("t", _T, 3),
+                   DimDef("tf", _TF, None, "prázdné = stejná")), _angle),
         ShapeKind("bent_l", "Ohýbaný L", bent,
                   (DimDef("h", _H, 25), DimDef("b", _B, 25), DimDef("t", _T, 1.5), _R), _bent_l),
         ShapeKind("bent_u", "Ohýbaný U", bent,

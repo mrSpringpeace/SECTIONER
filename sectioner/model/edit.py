@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from dataclasses import replace
 
-from ..geometry.curves import Arc, Contour, Edge, Frame, Line, Pt
+from ..geometry.curves import Arc, Contour, Edge, Frame, Line, Pt, Transform
 from ..i18n import tr
 from .document import (
     OUTLINE,
@@ -19,7 +20,7 @@ from .document import (
     map_part_expressions,
 )
 from .expr import ExprError, evaluate, format_number, is_plain_number, is_valid_name, names_in, rename
-from .resolve import Resolved, anchor_frame, build_local, part_order, resolve
+from .resolve import Resolved, anchor_frame, build_local, locate, part_order, resolve
 from .shapes import ShapeError
 
 
@@ -81,6 +82,61 @@ def move_by(doc: Document, resolved: Resolved, part_id: str, dy: float, dz: floa
     return p
 
 
+def members(doc: Document, item: str) -> list[str]:
+    """Díly pod operací i přes další operace, v pořadí; díl zastupuje sám sebe."""
+    seen: dict[str, None] = {}
+    queue = [item]
+    while queue:
+        i = queue.pop(0)
+        if i not in seen:
+            seen[i] = None
+            op = doc.operations.get(i)
+            queue[:0] = (op.target, *op.tools) if op else ()
+    return [i for i in seen if i in doc.parts]
+
+
+def _reach(doc: Document, now: Resolved, part_id: str, goal: Transform, points: dict[str, Pt]) -> Placement:
+    """Poloha v dosavadní kotvě, při které díl padne do ``goal``. Výraz se kvůli ní nepřepíše."""
+    old, values = doc.parts[part_id].placement, now.values
+    p = replace(old, mirror=goal.mirror)
+    near = evaluate(old.d1, values) if p.kind == "edge" else None
+    d1, d2 = _offsets(doc, now, p, goal.apply(points[p.ref]), near)
+    angle = goal.angle
+    if p.kind == "edge" and p.relative_angle:
+        angle -= anchor_frame(doc, now, p, d1).angle
+    wanted = {"d1": (d1, 0.0), "d2": (d2, 0.0), "angle": (math.remainder(math.degrees(angle), 360.0), 360.0)}
+    for key, (value, period) in wanted.items():
+        text = getattr(old, key)
+        if is_plain_number(text):
+            setattr(p, key, _keep(text, value, values, period))
+            continue
+        diff = evaluate(text, values) - value
+        if abs(math.remainder(diff, period) if period else diff) > 1e-7:
+            raise ModelError(tr("Celkem nejde takto pohnout, poloha dílu „{name}“ je daná výrazem.",
+                                name=doc.label(part_id)))
+    return p
+
+
+def move_rigid(doc: Document, resolved: Resolved, ids: Collection[str], tf: Transform, lead: str = "") -> None:
+    """Pohne díly jako jedním tělesem. Kotvy zůstanou, díl ``lead`` už svou novou polohu má."""
+    now = replace(resolved, parts=dict(resolved.parts))      # polohy po pohybu, i dílů nesených celkem
+    for pid in part_order(doc)[0]:
+        built = resolved.parts.get(pid)
+        if built is None:
+            if pid in ids:
+                raise ModelError(tr("Díl „{name}“ použitý v operaci má chybu.", name=doc.label(pid)))
+            continue
+        if pid in ids:
+            goal = built.transform.then(tf)
+            if pid != lead:
+                doc.parts[pid].placement = _reach(doc, now, pid, goal, built.local_points)
+        elif doc.parts[pid].placement.kind != "origin":
+            goal = locate(doc, now, doc.parts[pid], built.local_points)
+        else:
+            continue
+        now.parts[pid] = replace(built, transform=goal)
+
+
 def dependents(doc: Document, part_id: str) -> list[str]:
     """Díly ukotvené přímo na dílu ``part_id``."""
     return [pid for pid, p in doc.parts.items()
@@ -98,7 +154,40 @@ def all_dependents(doc: Document, part_id: str) -> set[str]:
     return found
 
 
+def carrier(doc: Document, ids: Collection[str]) -> str | None:
+    """Díl celku, který svými kotvami nese všechny ostatní; None, když takový není."""
+    return next((i for i in ids if set(ids) <= all_dependents(doc, i)), None)
+
+
+def _release(doc: Document, resolved: Resolved, part_id: str) -> None:
+    """Zruší kotvu dílu a nechá ho na místě."""
+    if part_id in resolved.parts:
+        doc.parts[part_id].placement = rebase(doc, resolved, part_id, kind="origin")
+    else:
+        doc.parts[part_id].placement = replace(doc.parts[part_id].placement, kind="origin", target=None,
+                                               relative_angle=False)
+
+
+def set_free(doc: Document, resolved: Resolved, item: str, on: bool) -> None:
+    """Volný pohyb dílu nebo operace. Zapnutí zruší kotvy ven i kotvy cizích dílů na něm."""
+    (doc.parts.get(item) or doc.operations[item]).free = on
+    if not on:
+        return
+    inside = set(members(doc, item))
+    for pid, part in doc.parts.items():
+        p = part.placement
+        if p.kind != "origin" and p.target and (pid in inside) != (p.target.part in inside):
+            _release(doc, resolved, pid)
+
+
+def free_parts(doc: Document) -> set[str]:
+    """Díly s volným pohybem, i ty pod volnou operací."""
+    items = [x.id for x in (*doc.parts.values(), *doc.operations.values()) if x.free]
+    return {pid for i in items for pid in members(doc, i)}
+
+
 def set_placement(doc: Document, part_id: str, placement: Placement) -> None:
+    """Nová poloha, i s novou kotvou. Ukotvení mimo volný objekt jeho volný pohyb ukončí."""
     old = doc.parts[part_id].placement
     doc.parts[part_id].placement = placement
     _, loops = part_order(doc)
@@ -106,15 +195,17 @@ def set_placement(doc: Document, part_id: str, placement: Placement) -> None:
         doc.parts[part_id].placement = old
         names = ", ".join(doc.label(i) for i in loops[0])
         raise ModelError(tr("Díly jsou ukotvené do kruhu: {names}.", names=names))
+    if placement.kind != "origin" and placement.target:
+        for item in (*doc.parts.values(), *doc.operations.values()):
+            if item.free:
+                inside = members(doc, item.id)
+                item.free = part_id not in inside or placement.target.part in inside
 
 
 def delete_part(doc: Document, resolved: Resolved, part_id: str) -> None:
     """Smaže díl. Co na něm kotvilo, zůstane na místě a měří se dál od počátku."""
     for pid in dependents(doc, part_id):
-        if pid in resolved.parts:
-            doc.parts[pid].placement = rebase(doc, resolved, pid, kind="origin")
-        else:
-            doc.parts[pid].placement = replace(doc.parts[pid].placement, kind="origin", target=None)
+        _release(doc, resolved, pid)
     del doc.parts[part_id]
     _forget(doc, part_id)
 

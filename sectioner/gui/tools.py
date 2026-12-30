@@ -9,13 +9,22 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 
-from ..geometry.curves import Pt
+from ..geometry.curves import Pt, Transform
 from ..i18n import tr
 from ..model.document import Document, GeomRef, Placement
-from ..model.edit import all_dependents, delete_operation, delete_part, dependents, move_by
+from ..model.edit import (
+    all_dependents,
+    carrier,
+    delete_operation,
+    delete_part,
+    dependents,
+    members,
+    move_by,
+    move_rigid,
+)
 from ..model.expr import check_syntax, format_number, is_plain_number
-from ..model.resolve import ResolvedPart, resolve
-from ..model.snapping import Grab, Snap, drag, is_locked
+from ..model.resolve import Resolved, ResolvedPart, locate, resolve
+from ..model.snapping import Grab, Snap, SnapOptions, drag, is_locked
 from .fields import mark_invalid
 from .labels import edge_label, point_label
 
@@ -57,6 +66,26 @@ def turned(p: Placement, mirror: bool) -> Placement:
     if is_plain_number(p.angle):
         return replace(p, angle=format_number(math.remainder(float(p.angle.replace(",", ".")) + 90, 360)))
     return replace(p, angle=f"{p.angle}+90")
+
+
+def centre(resolved: Resolved, item: str) -> Pt | None:
+    """Těžiště výsledku operace, bez šumu z dělení oblouků; None u operace s chybou."""
+    if item in resolved.errors or item not in resolved.assembly.operations:
+        return None
+    c = resolved.assembly.geometry(item).centroid
+    return round(c.x, 6), round(c.y, 6)
+
+
+def turn_group(doc: Document, item: str, mirror: bool) -> None:
+    """Otočí o 90° nebo zrcadlí výsledek operace jako celek. Celek na kotvě se jí drží."""
+    res, ids = resolve(doc), members(doc, item)
+    lead = carrier(doc, ids)
+    p = doc.parts[lead].placement if lead else None
+    if p and p.kind != "origin" and lead in res.parts:
+        pivot = res.parts[lead].points[p.ref]
+    else:
+        pivot = centre(res, item) or next((res.parts[i].points["centroid"] for i in ids if i in res.parts), (0, 0))
+    move_rigid(doc, res, ids, Transform(0.0 if mirror else math.pi / 2, mirror=mirror).about(pivot))
 
 
 def handles(part: ResolvedPart) -> dict[str, Pt]:
@@ -132,7 +161,9 @@ class SelectTool(Tool):
         self._pressed: QPointF | None = None
         self._grab: Grab | None = None
         self._base: tuple | None = None          # model na začátku tažení
+        self._members: list[str] = []            # díly, které se táhnou jako jeden celek
         self._dragging = False
+        self._menu = False                       # stisknuté pravé tlačítko
         self._band: QPointF | None = None
         self._snap: Snap | None = None
         self._placement: Placement | None = None
@@ -150,6 +181,8 @@ class SelectTool(Tool):
     def hint(self) -> str:                        # type: ignore[override]
         if self._dragging:
             return tr("Alt vypne přichytávání · Shift drží směr · číslo zadá vzdálenost · Esc vrátí")
+        if len(self.session.selection) == 1 and self.session.selection[0] in self.session.document.operations:
+            return tr("Tažení posune celek · dvojklik vybere díl uvnitř · pravé tlačítko nabídne úpravy")
         return ""
 
     def _single(self) -> ResolvedPart | None:
@@ -164,10 +197,27 @@ class SelectTool(Tool):
         best = min(near, default=(math.inf, ""))
         return best[1] if best[0] <= 9 else None
 
+    def _object_at(self, hit: str) -> str:
+        """Co znamená klik na díl: celý výsledek operace, nebo díl, když už se vybírá uvnitř ní."""
+        asm = self.session.resolved.assembly
+        whole = asm.outer(hit)
+        inside = any(i != whole and asm.outer(i) == whole for i in self.session.selection)
+        return hit if inside or whole in self.session.resolved.errors else whole
+
+    def _press_menu(self, world: Pt) -> None:
+        self._menu = True
+        hit = self.canvas.part_at(world)
+        if hit is None:
+            self.session.select([])
+        elif hit not in self.session.selected_parts:
+            self.session.select([self._object_at(hit)])
+
     def press(self, e: QMouseEvent) -> None:
         if self._entry:
             self._finish_entry(True)
             return
+        if e.button() == Qt.MouseButton.RightButton and self._grab is None and self._band is None:
+            self._press_menu(self.canvas.to_world(e.position()))
         if e.button() != Qt.MouseButton.LeftButton:
             return
         q = e.position()
@@ -186,10 +236,11 @@ class SelectTool(Tool):
             return
         chosen = self.session.selection
         if toggle:
-            self.session.select([i for i in chosen if i != hit] if hit in chosen else [*chosen, hit])
+            item = self._object_at(hit)
+            self.session.select([i for i in chosen if i != item] if item in chosen else [*chosen, item])
             return
         if hit not in self.session.selected_parts:
-            self.session.select([hit])
+            self.session.select([self._object_at(hit)])
         self._grab = Grab(hit, world)
 
     def move(self, e: QMouseEvent) -> None:
@@ -211,9 +262,14 @@ class SelectTool(Tool):
                 return
             self._dragging = True
             self._base = (self.session.document, self.session.resolved)
+            self._members = self._group()
             self._grab_root()
             self.canvas.tool_changed.emit()
         self._drag_to(q, e.modifiers())
+
+    def _group(self) -> list[str]:
+        """Vybrané díly, když se mají hýbat jako jedno těleso, tedy když je mezi nimi operace."""
+        return self.session.selected_parts if self.session.selected_operations else []
 
     def _grab_root(self) -> None:
         """Když díl nese jiný vybraný díl, táhne se ten; jinak by se posunul dvakrát."""
@@ -237,11 +293,39 @@ class SelectTool(Tool):
         if modifiers & Qt.KeyboardModifier.ShiftModifier:
             dy, dz = pos[0] - start[0], pos[1] - start[1]
             pos = (pos[0], start[1]) if abs(dy) >= abs(dz) else (start[0], pos[1])
-        others = self._companions()
-        self._placement, self._snap = drag(doc, res, self._grab, pos, self.canvas.snap_options(modifiers), others)
+        options = self.canvas.snap_options(modifiers)
+        others = [i for i in self._members if i != self._grab.part] or self._companions()
+        if self._members and is_locked(doc.parts[self._grab.part].placement):
+            self._drag_locked(pos, options)
+            return
+        self._placement, self._snap = drag(doc, res, self._grab, pos, options, others)
         self._refusal = self._apply(self._placement, others)
 
+    def _drag_locked(self, pos: Pt, o: SnapOptions) -> None:
+        """Celek chycený za díl s polohou danou výrazem: pohne se, jen když to výraz dovolí."""
+        doc, res = self._base
+        dy, dz = (round((a - b) / o.tidy) * o.tidy for a, b in zip(pos, self._grab.start, strict=True))
+        self._placement, self._snap = doc.parts[self._grab.part].placement, None
+        self._refusal = self.session.preview(
+            lambda d: move_rigid(d, res, self._members, Transform(0.0, dy, dz)))
+
+    def _apply_group(self, placement: Placement) -> str | None:
+        """Celek následuje chycený díl. Novou kotvu dostane, jen když ji unese za všechny díly."""
+        doc, res = self._base
+        me, ids = self._grab.part, self._members
+        lead = me if carrier(doc, ids) == me else ""
+
+        def fn(d: Document) -> None:
+            built = res.parts[me]
+            goal = locate(d, res, replace(d.parts[me], placement=placement), built.local_points)
+            if lead:
+                d.parts[me].placement = replace(placement)
+            move_rigid(d, res, ids, built.transform.inverse().then(goal), lead)
+        return self.session.preview(fn)
+
     def _apply(self, placement: Placement, others: list[str]) -> str | None:
+        if self._members:
+            return self._apply_group(placement)
         doc, res = self._base
         me = self._grab.part
 
@@ -258,6 +342,10 @@ class SelectTool(Tool):
         return self.session.preview(fn)
 
     def release(self, e: QMouseEvent) -> None:
+        if e.button() == Qt.MouseButton.RightButton and self._menu:
+            self._menu = False
+            self.canvas.menu_requested.emit(e.globalPosition().toPoint())
+            return
         if self._entry or e.button() != Qt.MouseButton.LeftButton:
             return
         if self._band is not None:
@@ -277,15 +365,22 @@ class SelectTool(Tool):
             return
         (y0, z0), (y1, z1) = self.canvas.to_world(self._band), self.canvas.to_world(e.position())
         y0, y1, z0, z1 = min(y0, y1), max(y0, y1), min(z0, z1), max(z0, z1)
-        found = [pid for pid, p in self.session.resolved.parts.items()
-                 if y0 <= p.polygon.bounds[0] and p.polygon.bounds[2] <= y1
-                 and z0 <= p.polygon.bounds[1] and p.polygon.bounds[3] <= z1]
+        covered = {pid for pid, p in self.session.resolved.parts.items()
+                   if y0 <= p.polygon.bounds[0] and p.polygon.bounds[2] <= y1
+                   and z0 <= p.polygon.bounds[1] and p.polygon.bounds[3] <= z1}
+        found = [i for i in self.session.resolved.assembly.top
+                 if covered.issuperset(members(self.session.document, i))]
         keep = self.session.selection if e.modifiers() & Qt.KeyboardModifier.ControlModifier else []
         self.session.select([*keep, *found])
 
     def double_click(self, e: QMouseEvent) -> None:
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
         hit = self.canvas.part_at(self.canvas.to_world(e.position()))
-        if hit and self.session.document.parts[hit].outline:
+        if hit and hit not in self.session.selection:       # první dvojklik vstoupí do operace
+            self._reset()
+            self.session.select([hit])
+        elif hit and self.session.document.parts[hit].outline:
             self._reset()
             self.session.select([hit])
             self.canvas.edit_outline(hit)
@@ -344,6 +439,8 @@ class SelectTool(Tool):
         first = "d1" if self._placement.kind == "edge" or sideways else "d2"
         p = self._placement
         labels = (tr("podél"), tr("ven")) if p.kind == "edge" else ("y", "z")
+        if self._members and p.kind == "origin":
+            labels = (f"{self.session.document.label(self._grab.part)}: y", "z")
         self._entry = NumberEntry(self.canvas, labels, (p.d1, p.d2), first, text, self._finish_entry, self._typed)
         self._entry.place(self._pos)
 
@@ -367,22 +464,31 @@ class SelectTool(Tool):
 
     def nudge(self, dy: float, dz: float) -> None:
         self._base = (self.session.document, self.session.resolved)
+        group = self._group()
         parts = self.session.selected_parts
         carried = [all_dependents(self._base[0], i) - {i} for i in parts]
         movers = [i for i in parts if i in self._base[1].parts and not any(i in c for c in carried)]
 
         def fn(d: Document) -> None:
+            if group:
+                move_rigid(d, self._base[1], group, Transform(0.0, dy, dz))
+                return
             for pid in movers:
                 d.parts[pid].placement = move_by(*self._base, pid, dy, dz)
         self.session.change(tr("Posunutí"), fn, merge="nudge:" + ",".join(movers))
         self._base = None
 
     def turn_selected(self, mirror: bool = False) -> None:
-        """Otočí vybrané díly o 90° kolem vztažného bodu, nebo je zrcadlí."""
-        chosen = self.session.selected_parts
+        """Otočí vybrané díly o 90° kolem vztažného bodu, nebo je zrcadlí. Operaci otočí jako celek."""
+        doc = self.session.history.document
+        under = {o: members(doc, o) for o in self.session.selected_operations}
+        groups = [o for o in under if not any(set(under[o]) < set(ids) for ids in under.values())]
+        loose = [i for i in self.session.selected_parts if not any(i in ids for ids in under.values())]
 
         def fn(d: Document) -> None:
-            for pid in chosen:
+            for item in groups:
+                turn_group(d, item, mirror)
+            for pid in loose:
                 d.parts[pid].placement = turned(d.parts[pid].placement, mirror)
         self.session.change(tr("Zrcadlení") if mirror else tr("Otočení"), fn)
 
@@ -441,10 +547,14 @@ class SelectTool(Tool):
         if self._entry:
             return
         d1, d2 = p.d1, p.d2
+        if self._members and not snap and self._refusal:
+            return
         text = f"{tr('podél')} {d1}   {tr('ven')} {d2}" if p.kind == "edge" else f"y {d1}   z {d2}"
         if snap and snap.target:
             label = edge_label if p.kind == "edge" else point_label
             text = f"{self.session.document.label(snap.target.part)}: {label(snap.target.name)}   {text}"
+        elif self._members:
+            text = f"{self.session.document.label(self._grab.part)}: {text}"
         canvas.paint_label(painter, self._pos, text)
 
 
@@ -544,7 +654,8 @@ class InsertTool(SelectTool):
 
 
 class PickTool(Tool):
-    """Jedno ukázání na bod nebo hranu; výsledek dostane ``callback(odkaz, je_hrana)``."""
+    """Jedno ukázání na bod nebo hranu. ``part`` smí být u vlastních bodů i operace; výsledek
+    dostane ``callback(odkaz, je_hrana)``."""
     cursor = Qt.CursorShape.CrossCursor
 
     def __init__(self, canvas, part: str, own: bool, callback: Callable[[GeomRef, bool], None]):
@@ -554,8 +665,11 @@ class PickTool(Tool):
         self._callback = callback
         self._own = own
         self._for = part
-        taboo = all_dependents(self.session.document, part)
-        self._parts = [part] if own else [i for i in self.session.resolved.parts if i not in taboo]
+        if own:
+            self._parts = members(self.session.document, part)
+        else:
+            taboo = all_dependents(self.session.document, part)
+            self._parts = [i for i in self.session.resolved.parts if i not in taboo]
         self._found: tuple[GeomRef, bool] | None = None
         self._pos = QPointF()
 
@@ -620,7 +734,7 @@ class PickTool(Tool):
             else:
                 part = self.session.resolved.parts[ref.part]
                 self.canvas.paint_handle(painter, part.points[ref.name], active=True)
-            name = "" if self._own else f"{self.session.document.label(ref.part)}: "
+            name = "" if ref.part == self._for else f"{self.session.document.label(ref.part)}: "
             self.canvas.paint_label(painter, self._pos, name + label)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Sharp-cornered angle
+- Results of boolean operations are selected, moved, turned and positioned as a whole; double-click enters them
+- Free movement: releases an object from its anchors and keeps it from snapping
+- Duplicate on the toolbar, context menu on the canvas
+
 ## 0.1.0
 
 - Basic, bent and extruded shapes, free outlines with arcs and holes

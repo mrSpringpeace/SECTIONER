@@ -7,13 +7,13 @@ co jde poskládat z profilů, plechů a volně kreslených tvarů. *(English sum
 
 ## Co umí verze 0.1
 
-- **Tvary:** obdélník, kruh, trubka, ohýbané L, U, Z a klobouk, tažené L, T, U, Z a I se zaoblenými kouty,
+- **Tvary:** obdélník, kruh, trubka, úhelník s ostrými rohy, ohýbané L, U, Z a klobouk, tažené L, T, U, Z a I se zaoblenými kouty,
   volný obrys s oblouky a dírami. Katalog 330 tažených profilů podle norem AND10133 až AND10138, do kterého
   jde přidat vlastní.
 - **Skládání:** díl se myší přitáhne na hranu nebo bod jiného dílu a zůstane na něm ukotvený. Změna tloušťky
   příložky posune všechno, co na ní leží. Měřit jde od počátku, od bodu, od hrany i od těžiště.
 - **Výrazy a parametry:** každé číselné pole přijme výraz, třeba `2*t+1`.
-- **Operace:** sjednocení, odečtení a průnik, kdykoli rozložitelné zpět na díly.
+- **Operace:** sjednocení, odečtení a průnik, kdykoli rozložitelné zpět na díly. Výsledek jde posouvat a otáčet jako celek.
 - **Výsledky:** plocha, těžiště, momenty, hlavní osy, pružné a plastické moduly, moment tuhosti v krutu pro
   spojené i volné díly, výsečový moment, střed smyku a smykové plochy, momenty k libovolné ose.
 - **Kontrola:** program hlásí mezery, překryvy a dotyky jen v bodě.
@@ -44,7 +44,9 @@ Příklad podélníku se třemi příložkami je v `examples/stringer.sect`.
 | `R`, `M` | otočí o 90°, zrcadlí |
 | `Ctrl`+klik | přidá díl do výběru; první vybraný je cíl operace |
 | `Ctrl+L` | kreslení obrysu, `A` oblouk, `Enter` uzavře |
-| dvojklik na obrys | úprava uzlů |
+| dvojklik na výsledek operace | vybere díl uvnitř, na obrys úprava uzlů |
+| `Ctrl+D` | zdvojí vybrané objekty |
+| pravé tlačítko | nabídka úprav, i *Volný pohyb*: objekt se odváže od ostatních a nepřichytává se |
 | `Ctrl+K` | katalog |
 | `F`, kolečko, prostřední tlačítko | zobrazí vše, přiblíží, posune |
 

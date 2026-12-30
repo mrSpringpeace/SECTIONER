@@ -349,6 +349,21 @@ EN: dict[str, str] = {
     "zrcadlit": "mirror",
     "základna": "base",
     "{name}: v místě kotvy už není materiál": "{name}: no material left at its anchor",
+    "Celkem nejde takto pohnout, poloha dílu „{name}“ je daná výrazem.":
+        "The whole cannot be moved this way, the position of part “{name}” is given by an expression.",
+    "Tažení posune celek · dvojklik vybere díl uvnitř · pravé tlačítko nabídne úpravy":
+        "Drag moves the whole · double-click selects a part inside · right button opens the menu",
+    "Natočení prvního dílu. Otočí se celý výsledek kolem vztažného bodu.":
+        "Rotation of the first part. The whole result turns about the reference point.",
+    "volný pohyb": "free movement",
+    "Volný pohyb": "Free movement",
+    "Výraz se přepočte na číslo. Rozměry dílů změníte po dvojkliku na díl nebo po výběru v seznamu.":
+        "An expression is converted to a number. To change part dimensions, double-click the part or "
+        "select it in the list.",
+    "Zruší kotvy k ostatním dílům i jejich kotvy sem. Při tažení se k ničemu nepřichytí.":
+        "Releases its anchors to other parts and their anchors to it. It does not snap to anything when dragged.",
+    "Úhelník L": "Angle L",
+    "prázdné = stejná": "empty = same",
     "{what}: hodnota je příliš velká.": "{what}: the value is too large.",
     "Úprava obrysu": "Edit outline",
     "Úpravy": "Edit",

@@ -40,6 +40,11 @@ class Transform:
         dy, dz = back.direction((-self.dy, -self.dz))
         return Transform(back.angle, dy, dz, self.mirror)
 
+    def about(self, p: Pt) -> Transform:
+        """Totéž natočení a zrcadlení, ale kolem bodu ``p``, který zůstane na místě."""
+        y, z = self.direction(p)
+        return Transform(self.angle, p[0] - y, p[1] - z, self.mirror)
+
 
 @dataclass(frozen=True)
 class Line:

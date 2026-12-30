@@ -156,7 +156,8 @@ def anchor_frame(doc: Document, out: Resolved, p: Placement, d1: float) -> Frame
     return target.edges[p.target.name].frame(p.datum, d1)
 
 
-def _place(doc: Document, out: Resolved, part: Part, points: dict[str, Pt]) -> Transform:
+def locate(doc: Document, out: Resolved, part: Part, points: dict[str, Pt]) -> Transform:
+    """Umístění dílu podle jeho kotvy."""
     p = part.placement
     if p.ref not in points:
         raise ModelError(tr("Bod „{name}“ na dílu není.", name=p.ref))
@@ -217,7 +218,7 @@ def resolve(doc: Document) -> Resolved:
         part = doc.parts[pid]
         try:
             shape, points = build_local(part, out.values)
-            built[pid] = out.parts[pid] = ResolvedPart(pid, shape, _place(doc, out, part, points), points)
+            built[pid] = out.parts[pid] = ResolvedPart(pid, shape, locate(doc, out, part, points), points)
         except (ModelError, ShapeError) as e:
             out.errors[pid] = str(e)
         except ArithmeticError:

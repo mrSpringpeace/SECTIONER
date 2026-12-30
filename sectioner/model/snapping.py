@@ -8,7 +8,7 @@ from typing import Literal
 
 from ..geometry.curves import Arc, Edge, Pt
 from .document import Document, GeomRef, Placement
-from .edit import all_dependents, move_by, rebase
+from .edit import all_dependents, free_parts, move_by, rebase
 from .expr import format_number, is_plain_number
 from .resolve import Resolved
 
@@ -181,9 +181,10 @@ def drag(doc: Document, res: Resolved, grab: Grab, pos: Pt, o: SnapOptions,
     """Nová poloha taženého dílu. ``moving`` jsou díly, které se pohybují s ním."""
     delta = (pos[0] - grab.start[0], pos[1] - grab.start[1])
     old = doc.parts[grab.part].placement
-    if not is_locked(old) and o.targets:
-        # na tom, co se táhne spolu nebo na dílu závisí, kotvit nejde
-        taboo = set(moving).union(*(all_dependents(doc, i) for i in {grab.part, *moving}))
+    free = free_parts(doc)
+    if not is_locked(old) and o.targets and grab.part not in free:
+        # na tom, co se táhne spolu nebo na dílu závisí, kotvit nejde; volný díl se neúčastní
+        taboo = free.union(moving, *(all_dependents(doc, i) for i in {grab.part, *moving}))
         others = [pid for pid in res.parts if pid not in taboo]
         if grab.point:
             at = res.parts[grab.part].points[grab.point]

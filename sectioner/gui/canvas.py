@@ -5,9 +5,10 @@ import math
 from collections.abc import Collection
 
 import shapely
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -35,6 +36,7 @@ class Canvas(QWidget):
     tool_changed = Signal()
     message = Signal(str)                    # proč něco nešlo
     placed = Signal(str)                     # položený nový díl
+    menu_requested = Signal(QPoint)          # pravé tlačítko; poloha na obrazovce
 
     def __init__(self, session: Session, parent: QWidget | None = None):
         super().__init__(parent)
@@ -193,6 +195,12 @@ class Canvas(QWidget):
 
     def leaveEvent(self, e) -> None:
         self.cursor_moved.emit(None)
+
+    def contextMenuEvent(self, e: QContextMenuEvent) -> None:
+        """Myš obslouží nástroj, protože pravým tlačítkem se taky ruší; tady jen klávesa nabídky."""
+        if e.reason() == QContextMenuEvent.Reason.Keyboard and self.tool is self._home:
+            self.menu_requested.emit(e.globalPos())
+        e.accept()
 
     def wheelEvent(self, e: QWheelEvent) -> None:
         self.zoom_at(e.position(), 1.0015 ** e.angleDelta().y())
