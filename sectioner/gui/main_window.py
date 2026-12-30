@@ -1,7 +1,9 @@
 """Hlavní okno: nabídky, lišty, práce se soubory a propojení panelů."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
@@ -25,6 +27,7 @@ from ..io.beamer import save_beamer
 from ..io.cad import SUFFIXES, CadError, read_cad
 from ..io.catalog import CatalogItem, load_catalog, save_user_item
 from ..io.clip import copy_parts, paste_parts
+from ..io.femfile import FEM_SUFFIXES, FemError, read_fem
 from ..model.document import OUTLINE, Document, Operation, Part, Placement, part_of, piece_id
 from ..model.edit import delete_operation, set_free
 from ..model.resolve import resolve
@@ -33,6 +36,7 @@ from . import theme
 from .cad_dialog import CadDialog
 from .canvas import Canvas
 from .catalog_dialog import CatalogDialog
+from .fem_dialog import FemDialog
 from .fields import CommitField
 from .icons import action_icon, shape_icon
 from .inbox import MACRO, Inbox
@@ -43,6 +47,7 @@ from .session import Session
 from .settings import Settings, catalog_dir
 from .tools import InsertTool, PickTool
 
+_Dialog = TypeVar("_Dialog", CadDialog, FemDialog)
 THEMES = {"grey": "Šedý", "light": "Světlý", "dark": "Tmavý", "system": "Podle Windows"}
 
 
@@ -171,6 +176,7 @@ class MainWindow(QMainWindow):
         self.act_new = a(tr("Nový"), self.new, std.New, "new")
         self.act_open = a(tr("Otevřít…"), self.open_dialog, std.Open, "open")
         self.act_import = a(tr("Importovat STEP nebo IGES…"), self.import_dialog, "Ctrl+I", "import")
+        self.act_fem = a(tr("Řez modelem z Nastranu nebo Abaqusu…"), self.fem_dialog, "Ctrl+Shift+I", "mesh")
         self.act_macro = a(tr("Uložit makro pro CATIA V5…"), self.save_macro)
         self.act_save = a(tr("Uložit"), self.save, std.Save, "save")
         self.act_save_as = a(tr("Uložit jako…"), self.save_as, "Ctrl+Shift+S")
@@ -226,7 +232,7 @@ class MainWindow(QMainWindow):
         self.recent.aboutToShow.connect(self._fill_recent)
         menu.addActions([self.act_save, self.act_save_as])
         menu.addSeparator()
-        menu.addActions([self.act_import, self.act_macro])
+        menu.addActions([self.act_import, self.act_fem, self.act_macro])
         menu.addSeparator()
         menu.addActions([self.act_beamer, self.act_joined])
         menu.addSeparator()
@@ -263,6 +269,7 @@ class MainWindow(QMainWindow):
         top = QToolBar(tr("Hlavní lišta"), objectName="top", movable=False)
         top.setIconSize(QSize(20, 20))
         for group_ in ([self.act_new, self.act_open, self.act_save], [self.act_undo, self.act_redo],
+                       [self.act_catalog, self.act_import, self.act_fem],
                        [self.act_duplicate, self.act_array], [*self.ops.values()],
                        [self.act_fit, self.act_grid, self.act_snap, self.act_marks]):
             top.addActions(group_)
@@ -277,7 +284,7 @@ class MainWindow(QMainWindow):
             group = shape.group
             side.addAction(self.shape_actions[key])
         side.addSeparator()
-        side.addActions([self.act_draw, self.act_line, self.act_catalog, self.act_import])
+        side.addActions([self.act_draw, self.act_line])
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, side)
 
     def _choices(self, menu, key: str, options: dict[str, str], default: str) -> None:
@@ -654,21 +661,43 @@ class MainWindow(QMainWindow):
 
     def import_cad(self, path: Path) -> bool:
         """Přidá do průřezu tvary z CADu. Co už v průřezu je, zůstane."""
-        if not self._ready():
+        dialog = self._import(lambda: CadDialog(read_cad(path), self.session.document,
+                                                self.session.resolved.values, self.colors, self))
+        return dialog is not None and self._add_imported(tr("Import z CADu"), dialog)
+
+    def fem_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Řez modelem z Nastranu nebo Abaqusu"),
+                                              self.settings.text("fem_folder") or self._folder(),
+                                              tr("Vstupy řešičů") + " (*.bdf *.nas *.dat *.inp)")
+        if path and self.import_fem(Path(path)):
+            self.settings.set("fem_folder", str(Path(path).parent))
+
+    def import_fem(self, path: Path) -> bool:
+        """Přidá do průřezu řez konečněprvkovým modelem."""
+        dialog = self._import(lambda: FemDialog(read_fem(path), self.session.resolved.values, self.colors,
+                                                self.settings.text("fem_units", "mm"), self))
+        if dialog is None:
             return False
+        self.settings.set("fem_units", dialog.units.currentData())
+        return self._add_imported(tr("Řez modelem"), dialog)
+
+    def _import(self, make: Callable[[], _Dialog]) -> _Dialog | None:
+        """Přečte soubor a ukáže jeho dialog; ``None``, když se nepovedl nebo ho uživatel zrušil."""
+        if not self._ready():
+            return None
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            cad = read_cad(path)
-        except CadError as e:
+            dialog = make()
+        except (CadError, FemError) as e:
             QApplication.restoreOverrideCursor()
             self._complain(tr("Import se nepovedl."), str(e))
-            return False
-        dialog = CadDialog(cad, self.session.document, self.session.resolved.values, self.colors, self)
+            return None
         QApplication.restoreOverrideCursor()
-        if not dialog.exec():
-            return False
+        return dialog if dialog.exec() else None
+
+    def _add_imported(self, label: str, dialog: CadDialog | FemDialog) -> bool:
         added: list[str] = []
-        error = self.session.change(tr("Import z CADu"), lambda d: added.extend(dialog.add_to(d)))
+        error = self.session.change(label, lambda d: added.extend(dialog.add_to(d)))
         if error:
             self._complain(tr("Import se nepovedl."), error)
             return False
@@ -696,8 +725,11 @@ class MainWindow(QMainWindow):
         self.show_message(tr("Uloženo. V CATII ho spusťte přes Tools › Macro › Macros."))
 
     def open_any(self, path: Path) -> bool:
-        """Průřez otevře, soubor z CADu přidá do otevřeného průřezu."""
-        return self.import_cad(path) if path.suffix.lower() in SUFFIXES else self.open_path(path)
+        """Průřez otevře, řez z CADu nebo ze sítě přidá do otevřeného průřezu."""
+        kind = path.suffix.lower()
+        if kind in FEM_SUFFIXES:
+            return self.import_fem(path)
+        return self.import_cad(path) if kind in SUFFIXES else self.open_path(path)
 
     def _remember(self, path: Path) -> None:
         self.settings.add_recent(str(path))
@@ -781,7 +813,7 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, e) -> None:
         urls = e.mimeData().urls()
-        if len(urls) == 1 and Path(urls[0].toLocalFile()).suffix.lower() in (".sect", *SUFFIXES):
+        if len(urls) == 1 and Path(urls[0].toLocalFile()).suffix.lower() in (".sect", *SUFFIXES, *FEM_SUFFIXES):
             e.acceptProposedAction()
 
     def dropEvent(self, e) -> None:

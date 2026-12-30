@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -29,8 +28,7 @@ from ..model.document import Document
 from ..model.expr import ExprError, evaluate
 from ..model.importing import Found, problem, recognise, to_part
 from .fields import mark_invalid
-
-Box = tuple[float, float, float, float]
+from .preview import Box, Placing, View
 
 
 def plane_label(plane: Plane) -> str:
@@ -49,49 +47,22 @@ def bounds(found: list[Found], tf: Transform) -> Box:
     return -y0, -z0, y1, z1
 
 
-class Preview(QWidget):
-    """Náhled tvarů. Klik tvar zapne nebo vypne, kolečko přibližuje, tažení posouvá."""
-    clicked = Signal(int)
+class Preview(View):
+    """Náhled tvarů. Klik tvar zapne nebo vypne."""
 
     def __init__(self, colors: dict):
-        super().__init__()
-        self.colors = colors
+        super().__init__(colors)
         self.found: list[Found] = []
-        self.on: set[int] = set()
-        self.current = -1
-        self.tf = Transform()
-        self._scale, self._offset = 1.0, QPointF()
-        self._press: QPointF | None = None
-        self._moved = self._own_view = False
-        self.setMinimumSize(420, 380)
 
     def show_found(self, found: list[Found], tf: Transform) -> None:
-        self.found, self.tf, self._own_view = found, tf, False
-        self._fit()
-        self.update()
+        self.found, self.tf = found, tf
+        self.refit()
 
-    def _fit(self) -> None:
-        y0, z0, y1, z1 = bounds(self.found, self.tf)
-        width, height = max(y1 - y0, 1e-3), max(z1 - z0, 1e-3)
-        self._scale = min((self.width() - 60) / width, (self.height() - 60) / height)
-        self._offset = QPointF(self.width() / 2 - (y0 + y1) / 2 * self._scale,
-                               self.height() / 2 + (z0 + z1) / 2 * self._scale)
-
-    def resizeEvent(self, _event) -> None:
-        if not self._own_view:
-            self._fit()
-
-    def to_screen(self, p) -> QPointF:
-        y, z = self.tf.apply(p)
-        return QPointF(self._offset.x() + y * self._scale, self._offset.y() - z * self._scale)
+    def bounds(self) -> Box:
+        return bounds(self.found, self.tf)
 
     def _path(self, path: Path) -> QPainterPath:
-        out = QPainterPath()
-        for i, p in enumerate(path.flatten(lambda _r: 0.2 / self._scale)):
-            (out.lineTo if i else out.moveTo)(self.to_screen(p))
-        if path.closed:
-            out.closeSubpath()
-        return out
+        return self.polyline(path.flatten(lambda _r: 0.2 / self.scale), path.closed)
 
     def _shape(self, found: Found) -> QPainterPath:
         out = QPainterPath()
@@ -99,59 +70,18 @@ class Preview(QWidget):
             out.addPath(self._path(path))
         return out
 
-    def _at(self, q: QPointF) -> int:
-        spot = QRectF(q.x() - 5, q.y() - 5, 10, 10)
+    def at(self, q: QPointF) -> int:
         best, size = -1, math.inf
         for i, f in enumerate(self.found):
-            shape = self._shape(f)
-            hit = shape.contains(q) if f.closed else self._near(f.paths[0], spot)
+            hit = self._shape(f).contains(q) if f.closed else self.near(
+                [self.to_screen(p) for p in f.paths[0].flatten(lambda _r: 0.2 / self.scale)], q)
             if hit and f.length < size:
                 best, size = i, f.length
         return best
 
-    def _near(self, path: Path, spot: QRectF) -> bool:
-        pts = [self.to_screen(p) for p in path.flatten(lambda _r: 0.2 / self._scale)]
-        for a, b in zip(pts, pts[1:], strict=False):
-            piece = QPainterPath(a)
-            piece.lineTo(b)
-            if piece.intersects(spot):
-                return True
-        return False
-
-    def mousePressEvent(self, e) -> None:
-        self._press, self._moved = e.position(), False
-
-    def mouseMoveEvent(self, e) -> None:
-        if self._press is None or (not self._moved and (e.position() - self._press).manhattanLength() < 5):
-            return
-        self._offset += e.position() - self._press
-        self._press, self._moved, self._own_view = e.position(), True, True
-        self.update()
-
-    def mouseReleaseEvent(self, e) -> None:
-        if self._press is not None and not self._moved:
-            i = self._at(e.position())
-            if i >= 0:
-                self.clicked.emit(i)
-        self._press = None
-
-    def wheelEvent(self, e) -> None:
-        factor, q = 1.0015 ** e.angleDelta().y(), e.position()
-        self._scale *= factor
-        self._offset = q + (self._offset - q) * factor
-        self._own_view = True
-        self.update()
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(self.colors["canvas"]))
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    def paint(self, painter: QPainter) -> None:
         for i, f in enumerate(self.found):
-            on, now = i in self.on, i == self.current
-            painter.setPen(QPen(QColor(self.colors["chosen_line" if now else "part_line" if on else "ghost"]),
-                                2.2 if now else 1.4, Qt.PenStyle.SolidLine if on else Qt.PenStyle.DashLine))
-            fill = on and f.closed
-            painter.setBrush(QColor(self.colors["chosen" if now else "part"]) if fill else Qt.BrushStyle.NoBrush)
+            self.style(painter, i, filled=f.closed)
             painter.drawPath(self._shape(f))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for f in self.found:
@@ -161,7 +91,6 @@ class Preview(QWidget):
                     r = max(9.0, math.hypot(a.x() - b.x(), a.y() - b.y()) / 2 + 5)
                     painter.setPen(QPen(QColor(self.colors[color]), 2))
                     painter.drawEllipse((a + b) / 2, r, r)
-        painter.end()
 
 
 class CadDialog(QDialog):
@@ -172,15 +101,12 @@ class CadDialog(QDialog):
         self.resize(980, 640)
         self.cad, self.document, self.values = cad, document, values
         self.found: list[Found] = []
-        self._turn, self._mirror = 0, False
 
         self.planes = QComboBox()
         for plane in cad.planes:
             self.planes.addItem(plane_label(plane), plane)
         self.outside = QLabel(objectName="hint", wordWrap=True)
-        turn = QPushButton(tr("Otočit o 90°"))
-        mirror = QPushButton(tr("Zrcadlit"))
-        self.to_origin = QCheckBox(tr("Posunout k počátku os"))
+        self.placing = Placing()
         self.gap, self.t = QLineEdit("0"), QLineEdit("1")
         self.t_label = QLabel(tr("Tloušťka otevřených čar t [mm]"))
         self.list = QListWidget()
@@ -196,10 +122,6 @@ class CadDialog(QDialog):
         grid.addWidget(self.gap, 1, 1)
         grid.addWidget(self.t_label, 2, 0)
         grid.addWidget(self.t, 2, 1)
-        turns = QHBoxLayout()
-        turns.addWidget(turn)
-        turns.addWidget(mirror)
-        turns.addStretch(1)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                                         | QDialogButtonBox.StandardButton.Cancel)
         self.insert = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
@@ -211,8 +133,7 @@ class CadDialog(QDialog):
         side.addWidget(self.list, 1)
         side.addWidget(self.notice)
         side.addWidget(self.join)
-        side.addLayout(turns)
-        side.addWidget(self.to_origin)
+        side.addWidget(self.placing)
         side.addWidget(self.buttons)
         self.preview = Preview(colors)
         row = QHBoxLayout(self)
@@ -222,9 +143,7 @@ class CadDialog(QDialog):
         self.planes.currentIndexChanged.connect(self._recognise)
         self.gap.textChanged.connect(self._recognise)
         self.t.textChanged.connect(self._check)
-        turn.clicked.connect(self._rotate)
-        mirror.clicked.connect(self._flip)
-        self.to_origin.toggled.connect(self._place)
+        self.placing.changed.connect(self._place)
         self.join.clicked.connect(lambda: self.gap.setText(self.join.property("gap")))
         self.list.itemChanged.connect(self._marked)
         self.list.currentRowChanged.connect(self._show_current)
@@ -247,11 +166,7 @@ class CadDialog(QDialog):
 
     @property
     def transform(self) -> Transform:
-        tf = Transform(self._turn * math.pi / 2, mirror=self._mirror)
-        if self.to_origin.isChecked():
-            y, z, _, _ = bounds(self.found, tf)
-            tf = Transform(tf.angle, -y, -z, tf.mirror)
-        return tf
+        return self.placing.transform(lambda tf: bounds(self.found, tf))
 
     @property
     def chosen(self) -> list[Found]:
@@ -337,14 +252,6 @@ class CadDialog(QDialog):
         self.list.setCurrentRow(i)
         item.setCheckState(Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked
                            else Qt.CheckState.Checked)
-
-    def _rotate(self) -> None:
-        self._turn = (self._turn + 1) % 4
-        self._place()
-
-    def _flip(self) -> None:
-        self._mirror, self._turn = not self._mirror, -self._turn % 4      # zrcadlí se to, co je vidět
-        self._place()
 
     def _place(self, *_args) -> None:
         self.preview.show_found(self.found, self.transform)

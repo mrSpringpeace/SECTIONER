@@ -498,4 +498,108 @@ EN: dict[str, str] = {
     "Uložit makro pro CATIA V5": "Save CATIA V5 macro",
     "Uloženo. V CATII ho spusťte přes Tools › Macro › Macros.":
         "Saved. In CATIA run it from Tools › Macro › Macros.",
+    "(různé materiály)": "(different materials)",
+    "Délky v souboru jsou v": "Lengths in the file are in",
+    "Model má {size} mm. Pokud to nesedí, změňte jednotky.":
+        "The model is {size} mm. If that is wrong, change the units.",
+    "Nepřevezme se:": "Not taken over:",
+    "Normála x; y; z": "Normal x; y; z",
+    "Některé prvky nejsou k rovině kolmé, nejvíc o {angle}°. Jejich tloušťka se kvůli tomu nezvětšuje.":
+        "Some elements are not perpendicular to the plane, by up to {angle}°. Their thickness is not "
+        "increased for that.",
+    "Poloha roviny [{unit}]": "Plane position [{unit}]",
+    "Proříznuté vlastnosti:": "Properties cut by the plane:",
+    "Prvek {kind} nemá všechny rohové uzly.": "A {kind} element is missing corner nodes.",
+    "Prvek {n} nemá všechny uzly.": "Element {n} is missing nodes.",
+    "Překryvy stěn v uzlech se sjednotí. Bez zaškrtnutí je průřez součet stěn délka × tloušťka, stejně "
+    "jako v řešiči.":
+        "Overlaps of walls at nodes are merged. When unchecked, the section is the sum of walls length × "
+        "thickness, as in the solver.",
+    "Rovina neprotíná žádný prvek, který jde převzít.":
+        "The plane does not cut any element that can be taken over.",
+    "Rovina prochází uzly sítě. Berou se prvky, které k ní přiléhají ze strany menších souřadnic.":
+        "The plane passes through mesh nodes. Elements adjoining it from the side of smaller coordinates are "
+        "used.",
+    "Skutečné plochy": "Real areas",
+    "Soubor {name} není textový vstup řešiče.": "File {name} is not a text input of a solver.",
+    "Soubory se vkládají do kruhu.": "The files include each other in a circle.",
+    "Souřadné systémy se odkazují do kruhu.": "The coordinate systems refer to each other in a circle.",
+    "Souřadný systém {n} má body v přímce.": "The points of coordinate system {n} lie on a line.",
+    "Souřadný systém {n} v souboru není.": "Coordinate system {n} is not in the file.",
+    "Stěn: {walls}, uzlů: {nodes}. Tloušťky: {t}": "Walls: {walls}, nodes: {nodes}. Thicknesses: {t}",
+    "Stěna sítě má nulovou délku.": "A wall of the network has zero length.",
+    "Stěna sítě vede do uzlu, který chybí.": "A wall of the network leads to a missing node.",
+    "Stěny na sebe kvůli odsazení nedoléhají, skutečné plochy nejdou určit.":
+        "The walls do not touch because of their offsets, so the real areas cannot be determined.",
+    "Stěny sítě spolu nesouvisejí.": "The walls of the network are not connected.",
+    "Střed smyku průřezu se nepodařilo spočítat.": "The shear centre of the section could not be computed.",
+    "Síť nemá žádné stěny.": "The network has no walls.",
+    "Síť stěn": "Wall network",
+    "Tloušťka musí být menší než polovina výšky.": "The thickness must be less than half the height.",
+    "Tloušťka musí být menší než polovina šířky.": "The thickness must be less than half the width.",
+    "Tloušťka stěny musí být větší než nula.": "The wall thickness must be greater than zero.",
+    "Uzel {n} v souboru není.": "Node {n} is not in the file.",
+    "V modelu nejsou žádné skořepiny ani pruty.": "The model has no shells or beams.",
+    "V souboru nejsou data modelu pro Nastran.": "The file contains no Nastran model data.",
+    "V souboru nejsou žádné uzly.": "The file contains no nodes.",
+    "Vložený soubor {name} chybí.": "Included file {name} is missing.",
+    "Vstupy řešičů": "Solver inputs",
+    "Zadejte tři čísla, třeba 1; 0; 0.": "Enter three numbers, for example 1; 0; 0.",
+    "bez průřezu": "no section",
+    "délka {length} mm": "length {length} mm",
+    "kolmo k ose {axis}": "perpendicular to axis {axis}",
+    "laminát, tloušťka je součet vrstev: {n}": "laminate, the thickness is the sum of plies: {n}",
+    "nepřenáší síly v rovině (chybí MID1)": "carries no in-plane forces (MID1 is missing)",
+    "neznámý druh průřezu {kind}": "unknown section type {kind}",
+    "odsazení je zadané rozložením (*DISTRIBUTION), které program neumí":
+        "the offset is given by a distribution (*DISTRIBUTION), which is not supported",
+    "prutů: {n}": "beams: {n}",
+    "prvek, který program nezná; jestli ho řez protíná, neví":
+        "unknown element; whether the plane cuts it cannot be told",
+    "prvky jsou s rovinou skoro rovnoběžné": "the elements are almost parallel to the plane",
+    "prvky nemají přiřazený průřez": "the elements have no section assigned",
+    "prvky nemají tloušťku": "the elements have no thickness",
+    "průřez nemá všechny rozměry": "the section is missing dimensions",
+    "průřez se po délce mění, bere se v místě řezu":
+        "the section varies along the length and is taken at the plane",
+    "skutečné plochy": "real areas",
+    "směr průřezu není určený": "the orientation of the section is not defined",
+    "soubor nepopisuje rozměry průřezu, je to průřez {kind}":
+        "the file does not describe the section dimensions, it is a {kind} section",
+    "soubor nepopisuje rozměry průřezu, plocha v jednotkách souboru je {area}":
+        "the file does not describe the section dimensions, the area in file units is {area}",
+    "stěna": "wall",
+    "stěna {n}": "wall {n}",
+    "t = {t} mm, délka {length} mm": "t = {t} mm, length {length} mm",
+    "tento druh prvku řez nepřebírá": "this element type is not taken over",
+    "tloušťka je zadaná rozložením (*DISTRIBUTION), které program neumí":
+        "the thickness is given by a distribution (*DISTRIBUTION), which is not supported",
+    "tloušťka svislých stěn": "thickness of the vertical walls",
+    "tloušťka vodorovných stěn": "thickness of the horizontal walls",
+    "tuhost je zadaná maticí, tloušťka chybí": "the stiffness is given by a matrix, the thickness is missing",
+    "vlastnost v souboru chybí": "the property is missing in the file",
+    "vlastnost {n}": "property {n}",
+    "započítal se dvakrát": "counted twice",
+    "{label}, prvků v modelu: {n}": "{label}, elements in the model: {n}",
+    "{label}, prvků: {n}": "{label}, elements: {n}",
+    "Čtyřhranná trubka": "Rectangular tube",
+    "Část {name} v souboru není.": "Part {name} is not in the file.",
+    "Číslo „{value}“ nejde přečíst.": "The number “{value}” cannot be read.",
+    "Řez modelem": "Model cut",
+    "Řez modelem z Nastranu nebo Abaqusu": "Cut a Nastran or Abaqus model",
+    "Řez modelem z Nastranu nebo Abaqusu…": "Cut a Nastran or Abaqus model…",
+    "Řez modelem: {name}": "Model cut: {name}",
+    "Řádek {line}: data v samostatném souboru (INPUT=) program neumí.":
+        "Line {line}: data in a separate file (INPUT=) are not supported.",
+    "Řádek {line}: opakování karet znakem „=“ program neumí.":
+        "Line {line}: card replication with “=” is not supported.",
+    "Řádek {line}: osa natočení instance má nulovou délku.":
+        "Line {line}: the rotation axis of the instance has zero length.",
+    "Řádek {line}: soubor vyrábí síť příkazem *{name}, který program neumí. Pomůže zápis z Abaqus/CAE "
+    "nebo z preprocesoru.":
+        "Line {line}: the file generates the mesh with *{name}, which is not supported. Writing the file "
+        "from Abaqus/CAE or a preprocessor helps.",
+    "Řádek {line}: síť zapsanou přímo v instanci program neumí.":
+        "Line {line}: a mesh written directly inside an instance is not supported.",
+    "šikmo, zadaná normála": "oblique, given normal",
 }

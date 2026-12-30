@@ -145,7 +145,7 @@ def test_turn_mirror_and_origin(dialog):
     assert corners() == {(-z, y) for y, z in start}
     buttons["Zrcadlit"].click()
     assert corners() == {(z, y) for y, z in start}
-    d.to_origin.setChecked(True)
+    d.placing.to_origin.setChecked(True)
     assert corners() == {(0, 0), (0, 30), (10, 30)}
 
 

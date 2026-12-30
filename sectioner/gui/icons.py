@@ -28,6 +28,7 @@ _LINES = {
     "array": "M4 5h4v14H4z M10 5h4v14h-4z M16 5h4v14h-4z",
     "catalog": "M5 4h13v16H5z M8 4v16 M11 8h4 M11 11h4",
     "import": "M12 3v11 M8 10.5l4 4 4-4 M4 14v6h16v-6",
+    "mesh": "M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14 M3 13l6-2 6 2 6-2",
     "pick": "M12 3v5 M12 16v5 M3 12h5 M16 12h5 M12 11.5v1 M11.5 12h1",
     "select": "M6 3l12 9-5.5 1L9.5 19z",
 }
