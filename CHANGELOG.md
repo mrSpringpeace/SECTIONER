@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Import of section curves from STEP and IGES: lines, circles, ellipses and splines, in any unit
+- Section planes are recognised; closed loops become outlines with holes, open ones lines with thickness
+- Gaps in outlines are shown with their size and joined on request
+- CATIA V5 macro that sends the selected curves to the running program
+- Splines in outlines and lines: drawing through points, control handles, `bez` in the text format
+- `.sect` version 3 for files with splines; versions 1 and 2 still load
+- Lines with thickness accept joints that are only nearly tangent
+
 ## 0.2.0
 
 - Sharp-cornered angle

@@ -1,6 +1,6 @@
 """Spouštěč programu SECTIONER.
 
-    python main.py [soubor.sect]
+    python main.py [soubor.sect | soubor.stp | soubor.igs]
 """
 import sys
 from pathlib import Path
@@ -18,7 +18,7 @@ def main() -> int:
     window = MainWindow()
     window.show()
     paths = [a for a in sys.argv[1:] if not a.startswith("-")]
-    QTimer.singleShot(0, lambda: window.open_path(Path(paths[0])) if paths else window.canvas.fit())
+    QTimer.singleShot(0, lambda: window.open_any(Path(paths[0])) if paths else window.canvas.fit())
     return app.exec()
 
 

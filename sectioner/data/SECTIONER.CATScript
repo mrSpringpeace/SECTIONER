@@ -1,0 +1,92 @@
+Language="VBSCRIPT"
+
+' SECTIONER - sends the selected curves from CATIA V5 to a running SECTIONER.
+'
+' Select the section curves (curves, a sketch or a geometrical set) in a part and run this macro.
+' The curves are pasted without links into a temporary part, exported to IGES (STEP when the IGES
+' licence is missing) and handed over through the folder %LOCALAPPDATA%\SECTIONER\catia.
+' The original document is not changed. Coordinates are those of the part axis system.
+
+Sub CATMain()
+    Dim files, folder, source, target, exported, shown, oldAlerts
+
+    If CATIA.Documents.Count = 0 Then
+        MsgBox "Open a part and select the section curves first.", vbExclamation, "SECTIONER"
+        Exit Sub
+    End If
+    Set source = CATIA.ActiveDocument
+    If source.Selection.Count = 0 Then
+        MsgBox "Select the section curves, a sketch or a geometrical set first.", vbExclamation, "SECTIONER"
+        Exit Sub
+    End If
+
+    Set files = CreateObject("Scripting.FileSystemObject")
+    folder = CATIA.SystemService.Environ("LOCALAPPDATA") & "\SECTIONER"
+    If Not files.FolderExists(folder) Then files.CreateFolder folder
+    folder = folder & "\catia"
+    If Not files.FolderExists(folder) Then files.CreateFolder folder
+
+    source.Selection.Copy
+    oldAlerts = CATIA.DisplayFileAlerts
+    CATIA.DisplayFileAlerts = False
+    Set target = CATIA.Documents.Add("Part")
+
+    On Error Resume Next
+    target.Selection.Clear
+    target.Selection.Add target.Part
+    target.Selection.PasteSpecial "CATPrtResultWithOutLink"
+    shown = Err.Description
+    If Err.Number = 0 Then
+        target.Part.Update
+        Err.Clear
+        HidePlanes target
+        Err.Clear
+        exported = ExportAs(files, target, folder, "igs")
+        If exported = "" Then exported = ExportAs(files, target, folder, "stp")
+        If exported = "" Then shown = "Neither IGES nor STEP could be exported. Check the licences."
+    Else
+        exported = ""
+    End If
+    Err.Clear
+    target.Close
+    source.Activate
+    CATIA.DisplayFileAlerts = oldAlerts
+    On Error GoTo 0
+
+    If exported = "" Then
+        MsgBox "The curves could not be sent." & vbCrLf & vbCrLf & shown, vbCritical, "SECTIONER"
+    Else
+        CATIA.StatusBar = "SECTIONER: curves sent"
+    End If
+End Sub
+
+' The planes of the new part would be exported together with the curves.
+Sub HidePlanes(target)
+    Dim origin
+    Set origin = target.Part.OriginElements
+    target.Selection.Clear
+    target.Selection.Add origin.PlaneXY
+    target.Selection.Add origin.PlaneYZ
+    target.Selection.Add origin.PlaneZX
+    target.Selection.VisProperties.SetShow 1
+    target.Selection.Clear
+End Sub
+
+' Exports under a working name first, so that SECTIONER never reads an unfinished file.
+Function ExportAs(files, target, folder, kind)
+    Dim work, ready, stamp
+    ExportAs = ""
+    stamp = Year(Now) & Right("0" & Month(Now), 2) & Right("0" & Day(Now), 2) & "-" & _
+            Right("0" & Hour(Now), 2) & Right("0" & Minute(Now), 2) & Right("0" & Second(Now), 2)
+    work = folder & "\work." & kind
+    ready = folder & "\catia-" & stamp & "." & kind
+    On Error Resume Next
+    If files.FileExists(work) Then files.DeleteFile work, True
+    Err.Clear
+    target.ExportData work, kind
+    If Err.Number = 0 And files.FileExists(work) Then
+        files.MoveFile work, ready
+        If Err.Number = 0 Then ExportAs = ready
+    End If
+    Err.Clear
+End Function

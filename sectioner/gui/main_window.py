@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..i18n import set_language, tr
 from ..io.beamer import save_beamer
+from ..io.cad import SUFFIXES, CadError, read_cad
 from ..io.catalog import CatalogItem, load_catalog, save_user_item
 from ..io.clip import copy_parts, paste_parts
 from ..model.document import OUTLINE, Document, Operation, Part, Placement, part_of, piece_id
@@ -29,10 +30,12 @@ from ..model.edit import delete_operation, set_free
 from ..model.resolve import resolve
 from ..model.shapes import SHAPES
 from . import theme
+from .cad_dialog import CadDialog
 from .canvas import Canvas
 from .catalog_dialog import CatalogDialog
 from .fields import CommitField
 from .icons import action_icon, shape_icon
+from .inbox import MACRO, Inbox
 from .operation_card import OPERATIONS
 from .parts_panel import PartsPanel
 from .results_panel import ResultsPanel
@@ -61,6 +64,8 @@ class MainWindow(QMainWindow):
         self.session.changed.connect(self._on_changed)
         self.session.selection_changed.connect(self._on_selection)
         self.session.refused.connect(self.show_message)
+        self.inbox = Inbox(self)
+        self.inbox.received.connect(self._from_catia)
         geometry = self.settings.raw("geometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -165,6 +170,8 @@ class MainWindow(QMainWindow):
         a, std = self._action, QKeySequence.StandardKey
         self.act_new = a(tr("Nový"), self.new, std.New, "new")
         self.act_open = a(tr("Otevřít…"), self.open_dialog, std.Open, "open")
+        self.act_import = a(tr("Importovat STEP nebo IGES…"), self.import_dialog, "Ctrl+I", "import")
+        self.act_macro = a(tr("Uložit makro pro CATIA V5…"), self.save_macro)
         self.act_save = a(tr("Uložit"), self.save, std.Save, "save")
         self.act_save_as = a(tr("Uložit jako…"), self.save_as, "Ctrl+Shift+S")
         self.act_beamer = a(tr("Uložit pro BEAMER…"), self.export_beamer)
@@ -219,6 +226,8 @@ class MainWindow(QMainWindow):
         self.recent.aboutToShow.connect(self._fill_recent)
         menu.addActions([self.act_save, self.act_save_as])
         menu.addSeparator()
+        menu.addActions([self.act_import, self.act_macro])
+        menu.addSeparator()
         menu.addActions([self.act_beamer, self.act_joined])
         menu.addSeparator()
         menu.addAction(self.act_quit)
@@ -268,7 +277,7 @@ class MainWindow(QMainWindow):
             group = shape.group
             side.addAction(self.shape_actions[key])
         side.addSeparator()
-        side.addActions([self.act_draw, self.act_line, self.act_catalog])
+        side.addActions([self.act_draw, self.act_line, self.act_catalog, self.act_import])
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, side)
 
     def _choices(self, menu, key: str, options: dict[str, str], default: str) -> None:
@@ -634,6 +643,62 @@ class MainWindow(QMainWindow):
         self.canvas.fit()
         return True
 
+    def import_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Importovat STEP nebo IGES"), self._cad_folder(),
+                                              tr("Soubory z CADu") + " (*.stp *.step *.igs *.iges)")
+        if path and self.import_cad(Path(path)):
+            self.settings.set("cad_folder", str(Path(path).parent))
+
+    def _cad_folder(self) -> str:
+        return self.settings.text("cad_folder") or self._folder()
+
+    def import_cad(self, path: Path) -> bool:
+        """Přidá do průřezu tvary z CADu. Co už v průřezu je, zůstane."""
+        if not self._ready():
+            return False
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            cad = read_cad(path)
+        except CadError as e:
+            QApplication.restoreOverrideCursor()
+            self._complain(tr("Import se nepovedl."), str(e))
+            return False
+        dialog = CadDialog(cad, self.session.document, self.session.resolved.values, self.colors, self)
+        QApplication.restoreOverrideCursor()
+        if not dialog.exec():
+            return False
+        added: list[str] = []
+        error = self.session.change(tr("Import z CADu"), lambda d: added.extend(dialog.add_to(d)))
+        if error:
+            self._complain(tr("Import se nepovedl."), error)
+            return False
+        self.session.select(added)
+        self.canvas.fit()
+        return True
+
+    def _from_catia(self, path: Path) -> None:
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        QApplication.alert(self)                 # Windows nedovolí vždy vyskočit před CATII
+        self.import_cad(path)
+
+    def save_macro(self) -> None:
+        path = self._ask_path(tr("Uložit makro pro CATIA V5"), Path(self._folder()) / MACRO.name,
+                              "CATScript (*.CATScript)", ".catscript")
+        if path is None:
+            return
+        try:
+            path.write_bytes(MACRO.read_bytes())
+        except OSError as e:
+            self._complain(tr("Soubor {name} nejde uložit.", name=path.name), str(e))
+            return
+        self.show_message(tr("Uloženo. V CATII ho spusťte přes Tools › Macro › Macros."))
+
+    def open_any(self, path: Path) -> bool:
+        """Průřez otevře, soubor z CADu přidá do otevřeného průřezu."""
+        return self.import_cad(path) if path.suffix.lower() in SUFFIXES else self.open_path(path)
+
     def _remember(self, path: Path) -> None:
         self.settings.add_recent(str(path))
         self.settings.set("folder", str(path.parent))
@@ -716,11 +781,12 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, e) -> None:
         urls = e.mimeData().urls()
-        if len(urls) == 1 and urls[0].toLocalFile().lower().endswith(".sect"):
+        if len(urls) == 1 and Path(urls[0].toLocalFile()).suffix.lower() in (".sect", *SUFFIXES):
             e.acceptProposedAction()
 
     def dropEvent(self, e) -> None:
-        self.open_path(Path(e.mimeData().urls()[0].toLocalFile()))
+        path = Path(e.mimeData().urls()[0].toLocalFile())
+        QTimer.singleShot(0, self, lambda: self.open_any(path))      # dialog nesmí blokovat Průzkumníka
 
     def _remember_layout(self) -> None:
         self.settings.set_raw("geometry", self.saveGeometry())

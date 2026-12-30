@@ -8,9 +8,10 @@ co jde poskládat z profilů, plechů a volně kreslených tvarů. *(English sum
 ## Co umí
 
 - **Tvary:** obdélník, kruh, trubka, elipsa, úhelník s ostrými rohy, ohýbané L, U, Z a klobouk, tažené L, T, U, Z a I se zaoblenými kouty,
-  volný obrys s oblouky a dírami. Katalog 330 tažených profilů podle norem AND10133 až AND10138, do kterého
+  volný obrys s oblouky, spliny a dírami. Katalog 330 tažených profilů podle norem AND10133 až AND10138, do kterého
   jde přidat vlastní.
-- **Čára s tloušťkou:** potah nebo plech se nakreslí jako čára z úseček a oblouků, i eliptických, a dostane tloušťku.
+- **Čára s tloušťkou:** potah nebo plech se nakreslí jako čára z úseček, oblouků a splinů a dostane tloušťku.
+- **Import z CADu:** křivky řezu ze STEP a IGES, z CATIE V5 i přímo z otevřeného dílu. Zůstanou upravitelné.
 - **Řada:** výztuhy rozmístěné podél hrany nebo celé strany potahu podle počtu nebo rozteče. Jednotlivý kus jde
   posunout, vynechat nebo osamostatnit.
 - **Skládání:** díl se myší přitáhne na hranu nebo bod jiného dílu a zůstane na něm ukotvený. Změna tloušťky
@@ -35,8 +36,24 @@ py -3 -m venv .venv
 SECTIONER.bat
 ```
 
-Příklady: podélník se třemi příložkami `examples/stringer.sect` a vana trupu s podlahou a výztuhami
-`examples/fuselage_tub.sect`.
+Příklady: podélník se třemi příložkami `examples/stringer.sect`, vana trupu s podlahou a výztuhami
+`examples/fuselage_tub.sect` a řez profilem křídla k importu `examples/wing_section.stp`.
+
+## Import z CADu
+
+*Soubor → Importovat STEP nebo IGES* (`Ctrl+I`), nebo přetáhnout soubor do okna.
+
+- Program najde roviny, ve kterých křivky leží, a nabídne je k výběru. Kolmo k ose X je v průřezu vodorovně Y
+  a svisle Z, kolmo k Y vodorovně X a kolmo k Z svisle Y. Souřadnice zůstanou z CADu.
+- Uzavřené smyčky se vloží jako volné tvary i s dírami, otevřené jako čáry s tloušťkou.
+- Neuzavřený obrys se ukáže s velikostí mezery. Spojí se až na pokyn; mezera do 0,1 mm se zavře posunutím konce,
+  větší přemostí úsečka.
+- Úsečky, kružnice a elipsy se převedou přesně, spliny s odchylkou do 0,001 mm.
+- Těleso se neřeže. Použije se rovina, ve které leží jeho hrany, třeba čelní plocha.
+
+**CATIA V5:** *Soubor → Uložit makro pro CATIA V5* uloží soubor `SECTIONER.CATScript`. V CATII vyberte křivky řezu,
+skicu nebo geometrický set a makro spusťte přes *Tools › Macro › Macros*. Otevřený SECTIONER si křivky převezme sám.
+Makro potřebuje licenci na export IGES nebo STEP a původní díl nemění. Přímo v CATII zatím nebylo vyzkoušené.
 
 ## Ovládání
 
@@ -48,7 +65,7 @@ Příklady: podélník se třemi příložkami `examples/stringer.sect` a vana t
 | šipky | posun o krok mřížky, se `Shift` o desetinu |
 | `R`, `M` | otočí o 90°, zrcadlí |
 | `Ctrl`+klik | přidá díl do výběru; první vybraný je cíl operace |
-| `Ctrl+L` | kreslení obrysu, `A` oblouk, `Enter` uzavře |
+| `Ctrl+L` | kreslení obrysu, `A` oblouk, `S` plynulá křivka, `Enter` uzavře |
 | `Ctrl+Shift+L` | kreslení čáry s tloušťkou, `Enter` ji ukončí, klik na první uzel uzavře |
 | klik na kus řady | vybere ho pro posun, vynechání nebo osamostatnění; tažení posune celou řadu |
 | dvojklik na výsledek operace | vybere díl uvnitř, na obrys úprava uzlů |
@@ -68,7 +85,7 @@ Testy: `python -m pip install -r requirements-dev.txt` a `python -m pytest`.
 Section properties of built-up cross-sections, aimed at aircraft structures. Parts are dragged onto each
 other and stay anchored to the edge or point they were dropped on; every dimension accepts an expression.
 Includes bent and extruded profiles, the AND10133–AND10138 extrusion catalogue, free outlines, lines
-with thickness, arrays of stiffeners along a skin, boolean operations, torsion and shear-centre analysis by finite
+with thickness, STEP and IGES import, a CATIA V5 macro, arrays of stiffeners along a skin, boolean operations, torsion and shear-centre analysis by finite
 elements or wall midlines, and export to BEAMER. The interface
 switches to English in *Zobrazení → Jazyk / Language*. Verify all results independently before use.
 

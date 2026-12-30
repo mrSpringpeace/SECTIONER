@@ -90,7 +90,6 @@ EN: dict[str, str] = {
     "Otevřít průřez": "Open section",
     "Otevřít…": "Open…",
     "Otočení": "Rotation",
-    "Otočit o 90°": "Rotate by 90°",
     "Označení:": "Code:",
     "Parametr {name}": "Parameter {name}",
     "Parametr „{name}“ se používá: {uses}.": "Parameter “{name}” is used in: {uses}.",
@@ -461,4 +460,42 @@ EN: dict[str, str] = {
         "Click the points the smooth curve passes through · S back to straight lines · Enter finishes",
     "řídicí bod u uzlu {n}": "control point at node {n}",
     "Spline": "Spline",
+    "Import z CADu: {name}": "CAD import: {name}",
+    "Import z CADu": "CAD import",
+    "šikmá, normála ({n})": "oblique, normal ({n})",
+    "{where}, křivek: {n}": "{where}, curves: {n}",
+    "Otočit o 90°": "Rotate by 90°",
+    "Posunout k počátku os": "Move to the origin",
+    "Tloušťka otevřených čar t [mm]": "Thickness of open lines t [mm]",
+    "Rovina řezu": "Section plane",
+    "Spojit mezery do [mm]": "Join gaps up to [mm]",
+    "Hodnota nesmí být záporná.": "The value must not be negative.",
+    "Mimo tuto rovinu leží křivek: {n}. Ty se nevloží.":
+        "Curves outside this plane: {n}. They will not be inserted.",
+    "Obrys není uzavřený, chybí {size} mm. Místo je v náhledu v kroužku. Nespojený se vloží jako čára s "
+    "tloušťkou.":
+        "The outline is not closed, the gap is {size} mm. It is circled in the preview. Left open, it is "
+        "inserted as a line with thickness.",
+    "Spojit mezery do {size} mm": "Join gaps up to {size} mm",
+    "Obrys {size}": "Outline {size}",
+    "Čára {size}, délka {length} mm": "Line {size}, length {length} mm",
+    "děr: {n}": "holes: {n}",
+    "Spojeno, největší mezera {size} mm.": "Joined, largest gap {size} mm.",
+    "Pro čtení souborů z CADu chybí knihovna cadquery-ocp-novtk. Nainstalujte ji příkazem „pip install "
+    "-r requirements.txt“.":
+        "Reading CAD files needs the cadquery-ocp-novtk library. Install it with “pip install -r "
+        "requirements.txt”.",
+    "Soubor {name} nejde přečíst, je poškozený nebo má jiný formát.":
+        "File {name} cannot be read, it is damaged or in another format.",
+    "Soubor {name} není STEP ani IGES.": "File {name} is neither STEP nor IGES.",
+    "V souboru {name} nejsou žádné křivky ani hrany.": "File {name} has no curves or edges.",
+    "Křivky v souboru {name} neleží v žádné rovině.": "The curves in file {name} do not lie in any plane.",
+    "Importovat STEP nebo IGES…": "Import STEP or IGES…",
+    "Importovat STEP nebo IGES": "Import STEP or IGES",
+    "Soubory z CADu": "CAD files",
+    "Import se nepovedl.": "The import failed.",
+    "Uložit makro pro CATIA V5…": "Save CATIA V5 macro…",
+    "Uložit makro pro CATIA V5": "Save CATIA V5 macro",
+    "Uloženo. V CATII ho spusťte přes Tools › Macro › Macros.":
+        "Saved. In CATIA run it from Tools › Macro › Macros.",
 }
