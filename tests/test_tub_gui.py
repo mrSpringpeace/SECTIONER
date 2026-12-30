@@ -244,3 +244,12 @@ def test_turned_over_and_duplicated(window):
     window.set_look("language", "en")
     assert window.parts.card is not None
     window.set_look("language", "cs")
+
+
+def test_array_box_is_in_sight_after_a_click_on_a_piece(window):
+    s = row(window)
+    click(window.canvas, middle(s, "s#3"))
+    QTest.qWait(50)
+    box, area = window.parts.card.array, window.parts._area.viewport()
+    top = box.mapTo(area, box.rect().topLeft()).y()
+    assert 0 <= top < area.height()

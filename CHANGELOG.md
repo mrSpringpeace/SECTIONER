@@ -6,6 +6,13 @@
 - Results of boolean operations are selected, moved, turned and positioned as a whole; double-click enters them
 - Free movement: releases an object from its anchors and keeps it from snapping
 - Duplicate on the toolbar, context menu on the canvas
+- Ellipse, elliptical ring and elliptical arcs in outlines
+- Lines with thickness, open or closed, anchored along a single edge or a whole side
+- Arrays along an edge, a whole side or a straight direction, by count or pitch; pieces can be shifted, omitted,
+  detached and used as anchors
+- Torsion, warping, shear centre and shear areas of thin-walled sections from wall midlines
+- Fuselage tub example
+- `.sect` version 2 for files with arrays, lines or ellipses; version 1 files still load
 
 ## 0.1.0
 

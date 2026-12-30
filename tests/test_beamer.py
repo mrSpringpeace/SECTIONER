@@ -45,6 +45,7 @@ CASES = {
     "malý kruh": doc(part("a", "circle", d=2)),
     "plechy": plates(),
     "podélník": load_sect(Path(__file__).parent.parent / "examples" / "stringer.sect"),
+    "vana": load_sect(Path(__file__).parent.parent / "examples" / "fuselage_tub.sect"),
 }
 
 

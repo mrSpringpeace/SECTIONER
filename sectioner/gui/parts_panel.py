@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
@@ -715,10 +715,17 @@ class PartsPanel(QSplitter):
             area = QScrollArea(widgetResizable=True)
             area.setWidget(w)
             self.addWidget(area)
+        self._area: QScrollArea = self.widget(1)
         self.setChildrenCollapsible(False)
         self.setSizes([130, 480, 130])
 
     def _switch(self) -> None:
         self.card.setVisible(self.operation.op_id is None)
+        if self.card.session.piece:              # po kliknutí na kus řady je hned vidět, co s ním jde dělat
+            QTimer.singleShot(0, self, self._show_array)
+
+    def _show_array(self) -> None:
+        if self.card.array:
+            self._area.ensureWidgetVisible(self.card.array)
 
 
