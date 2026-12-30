@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from difflib import SequenceMatcher
 
 from ..i18n import tr
@@ -152,6 +153,6 @@ def parse_outline(text: str, old: Outline | None = None, stroke: bool = False) -
         line = number
         loops[-1].append(_parse_node(number, words))
     finish()
-    outline = Outline(loops, closed)
+    outline = Outline(loops, closed, [replace(r) for r in old.rules] if old else [])
     _identify(outline, old)
     return outline

@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Collection
 from copy import deepcopy
 from dataclasses import replace
 
 from ..geometry.curves import Arc, Bezier, Ellipse, Pt
 from ..geometry.stroke import tangent
 from ..i18n import tr
+from . import sketch
 from .document import ArcSpec, Document, ModelError, Node, Outline
 from .edit import rebase, replace_outline
 from .expr import evaluate, format_number, is_plain_number
+from .outline import evaluate_outline
 from .resolve import Resolved, ResolvedPart, build_local
 from .shapes import ShapeError
+from .sketch import Given, prune, settle, solved
 
 
 def coordinate(value: float) -> str:
@@ -52,6 +56,7 @@ def move_handle(doc: Document, resolved: Resolved, part_id: str, name: str, loca
     """Přesune řídicí bod splinu. Souřadnici danou výrazem nechá být."""
     loop, i = find_node(doc.parts[part_id].outline, name.partition(":")[0])
     _shift_handle(loop[i], int(name[-1]), local)
+    _solve(doc.parts[part_id].outline, resolved)
     _keep_place(doc, resolved, part_id)
 
 
@@ -93,8 +98,15 @@ def find_node(outline: Outline, node_id: str) -> tuple[list[Node], int]:
 
 
 def move_node(doc: Document, resolved: Resolved, part_id: str, node_id: str, local: Pt) -> None:
-    """Přesune uzel i s řídicími body u něj. Souřadnici danou výrazem nechá být, ostatní uzly zůstanou."""
+    """Přesune uzel i s řídicími body u něj. Souřadnici danou výrazem nechá být. Ostatní uzly zůstanou,
+    pokud je nevedou kóty a vazby."""
     outline = doc.parts[part_id].outline
+    if any(r.kind == "fix" and r.a == node_id for r in outline.rules):
+        raise ModelError(tr("Uzel je pevný."))
+    if outline.rules:
+        _solve(outline, resolved, node_id, local)
+        _keep_place(doc, resolved, part_id)
+        return
     loop, i = find_node(outline, node_id)
     old, after = resolved.parts[part_id].local_points[node_id], loop[(i + 1) % len(loop)]
     shift = [local[j] - old[j] if is_plain_number(v) else 0.0 for j, v in enumerate((loop[i].y, loop[i].z))]
@@ -111,6 +123,63 @@ def move_node(doc: Document, resolved: Resolved, part_id: str, node_id: str, loc
 
 def _value(text: str, resolved: Resolved) -> float:
     return evaluate(text, resolved.values)
+
+
+def evaluator(values: dict[str, float]) -> Callable[[Outline], Given]:
+    """Vyčíslení obrysu pro práci s vazbami."""
+    return lambda outline: evaluate_outline(outline, lambda text: evaluate(text, values))
+
+
+def _solve(outline: Outline, resolved: Resolved, held: str | None = None, target: Pt = (0.0, 0.0)) -> None:
+    """Vyrovná obrys podle kót a vazeb. Uzel ``held`` přitom posune co nejblíž k ``target``."""
+    if outline.rules:
+        try:
+            settle(outline, solved(evaluator(resolved.values)(outline), held, target))
+        except ShapeError as e:
+            raise ModelError(str(e)) from None
+
+
+def settle_outlines(doc: Document, resolved: Resolved) -> None:
+    """Zapíše polohy, které uzlům určily kóty, aby na ně navázala další úprava."""
+    for pid in resolved.parts:
+        outline = doc.parts[pid].outline
+        if outline and outline.rules:
+            settle(outline, solved(evaluator(resolved.values)(outline)))
+
+
+def add_rule(doc: Document, resolved: Resolved, part_id: str, kind: str, refs: list[str],
+             value: str | None = None) -> str:
+    """Přidá obrysu kótu nebo vazbu a vrátí její jméno."""
+    try:
+        rule = sketch.add_rule(doc.parts[part_id].outline, evaluator(resolved.values), kind, refs, value)
+    except ShapeError as e:
+        raise ModelError(str(e)) from None
+    _solve(doc.parts[part_id].outline, resolved)
+    _keep_place(doc, resolved, part_id)
+    return rule.id
+
+
+def set_rule_value(doc: Document, resolved: Resolved, part_id: str, rule_id: str, value: str) -> None:
+    outline = doc.parts[part_id].outline
+    next(r for r in outline.rules if r.id == rule_id).value = value
+    _solve(outline, resolved)
+    if part_id not in resolved.parts:            # kóty se právě opravují
+        return
+    _keep_place(doc, resolved, part_id)
+
+
+def delete_rules(doc: Document, part_id: str, ids: Collection[str]) -> None:
+    outline = doc.parts[part_id].outline
+    outline.rules = [r for r in outline.rules if r.id not in ids]
+
+
+def find_rules(doc: Document, resolved: Resolved, part_id: str) -> int:
+    """Doplní vazby, které kresba už splňuje, a vrátí jejich počet."""
+    outline = doc.parts[part_id].outline
+    count = sketch.find_rules(outline, evaluator(resolved.values))
+    _solve(outline, resolved)
+    _keep_place(doc, resolved, part_id)
+    return count
 
 
 def _keep_place(doc: Document, resolved: Resolved, part_id: str) -> None:
@@ -169,6 +238,7 @@ def remove_node(doc: Document, resolved: Resolved, part_id: str, node_id: str) -
     following = loop[(i + 1) % len(loop)]
     if loop[i].arc or following.arc:
         following.arc = None                # dva oblouky ani oblouk s úsečkou nejdou sloučit v jeden
+    prune(outline, [loop[i].edge, loop[i - 1].edge])            # sousední hrana teď vede jinam
     del loop[i]
     if not outline.closed and len(loop) < 2:
         raise ModelError(tr("Čára potřebuje aspoň dva uzly."))

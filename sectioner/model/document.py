@@ -68,10 +68,21 @@ class Node:
 
 
 @dataclass
+class Rule:
+    """Kóta nebo vazba. ``a`` a ``b`` jsou uzly, hrany nebo středy oblouků ``<hrana>.c``, ``value`` má jen kóta."""
+    id: str
+    kind: str
+    a: str
+    b: str = ""
+    value: str = ""
+
+
+@dataclass
 class Outline:
     """První smyčka je vnější obrys, další jsou díry. Čára s tloušťkou má smyčku jednu a smí být otevřená."""
     loops: list[list[Node]] = field(default_factory=list)
     closed: bool = True
+    rules: list[Rule] = field(default_factory=list)
 
 
 @dataclass
@@ -202,6 +213,9 @@ def map_part_expressions(part: Part, fn: Callable[[str], str]) -> None:
         part.net.nodes = {k: (fn(y), fn(z)) for k, (y, z) in part.net.nodes.items()}
         for wall in part.net.walls:
             wall.t, wall.off = fn(wall.t), fn(wall.off)
+    for rule in part.outline.rules if part.outline else ():
+        if rule.value:
+            rule.value = fn(rule.value)
     for loop in part.outline.loops if part.outline else ():
         for node in loop:
             node.y, node.z = fn(node.y), fn(node.z)

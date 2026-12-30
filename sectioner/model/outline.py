@@ -14,10 +14,8 @@ from ..geometry.stroke import Step, StrokeError, offset_path
 from ..i18n import tr
 from .document import Outline
 from .shapes import BuiltShape, ShapeError
-
-# uzel s vyčíslenými souřadnicemi: jméno, jméno hrany, bod, průchozí bod, rádius, poloosy s natočením
-# a řídicí body splinu
-_Node = tuple[str, str, Pt, Pt | None, float | None, tuple[float, float, float] | None, tuple[Pt, Pt] | None]
+from .sketch import ENode as _Node
+from .sketch import Given, given, solved
 
 
 def _arc_by_radius(p: Pt, q: Pt, r: float) -> Arc:
@@ -182,6 +180,15 @@ def build_outline(outline: Outline | None, number: Callable[[str], float]) -> Bu
 
 
 def _evaluated(outline: Outline, number: Callable[[str], float]) -> tuple[tuple[_Node, ...], ...]:
+    """Uzly s čísly; kóty a vazby je případně posunou."""
+    return solved(evaluate_outline(outline, number)) if outline.rules else _numbers(outline, number)
+
+
+def evaluate_outline(outline: Outline, number: Callable[[str], float]) -> Given:
+    return given(outline, _numbers(outline, number), number)
+
+
+def _numbers(outline: Outline, number: Callable[[str], float]) -> tuple[tuple[_Node, ...], ...]:
     loops = []
     for nodes in outline.loops:
         loop: list[_Node] = []

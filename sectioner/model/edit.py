@@ -26,6 +26,7 @@ from .document import (
 from .expr import ExprError, evaluate, format_number, is_plain_number, is_valid_name, names_in, rename
 from .resolve import Resolved, anchor_frame, build_local, locate, part_order, place_pieces, resolve
 from .shapes import ShapeError
+from .sketch import prune
 
 
 def _offsets(doc: Document, resolved: Resolved, p: Placement, goal: Pt,
@@ -280,6 +281,7 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
     """Vymění volný obrys. Díly na hranách, které se rozdělily nebo zanikly, zůstanou na místě."""
     old = doc.parts[part_id]
     built = resolved.parts.get(part_id)
+    prune(outline)
     part = replace(old, outline=outline, points=[replace(c) for c in old.points])
     same = _same_edges(old.outline or Outline(), outline)
     try:

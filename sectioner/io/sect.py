@@ -23,14 +23,17 @@ from ..model.document import (
     Part,
     Piece,
     Placement,
+    Rule,
     Wall,
 )
 from ..model.expr import format_number
 from ..model.resolve import Resolved
+from ..model.sketch import KINDS
 from .beamer import beamer_section
 from .files import write_text
 
-VERSION = 4          # 2 přidává řady, čáry s tloušťkou a elipsy, 3 spliny, 4 sítě stěn a čtyřhranné trubky
+# 2 přidává řady, čáry s tloušťkou a elipsy, 3 spliny, 4 sítě stěn a čtyřhranné trubky, 5 kóty a vazby
+VERSION = 5
 
 
 class SectError(ValueError):
@@ -41,7 +44,7 @@ class SectError(ValueError):
 
 def _compact(value: Any) -> Any:
     if isinstance(value, dict):
-        return {k: _compact(v) for k, v in value.items() if v is not None}
+        return {k: _compact(v) for k, v in value.items() if v is not None and (k != "rules" or v)}
     if isinstance(value, list | tuple):
         return [_compact(v) for v in value]
     return value
@@ -57,7 +60,9 @@ def _version(doc: Document) -> int:
         if any(n.arc and n.arc.bez for n in nodes):
             oldest = max(oldest, 3)
         if p.kind in (NET, "box"):
-            oldest = 4
+            oldest = max(oldest, 4)
+        if p.outline and p.outline.rules:
+            oldest = 5
     return oldest
 
 
@@ -183,7 +188,11 @@ def _outline(r: _Reader | None) -> Outline | None:
     names = [x for loop in loops for n in loop for x in (n.id, n.edge)]
     if len(set(names)) != len(names):
         raise r.wrong(f"{r.where}.loops")
-    return Outline(loops, r.flag("closed", True))
+    rules = [Rule(k.text("id"), k.choice("kind", tuple(KINDS)), k.text("a"), k.text("b", ""), k.text("value", ""))
+             for k in r.readers("rules")]
+    if len({k.id for k in rules}) != len(rules):
+        raise r.wrong(f"{r.where}.rules")
+    return Outline(loops, r.flag("closed", True), rules)
 
 
 def _net(r: _Reader | None) -> Net | None:

@@ -13,8 +13,9 @@ from sectioner.geometry.link import link
 from sectioner.io.cad import CadError, flatten, make_plane, read_cad
 from sectioner.io.sect import dumps, loads
 from sectioner.model.importing import Found, problem, recognise, to_part
-from sectioner.model.nodes import move_node
+from sectioner.model.nodes import add_rule, evaluator, find_rules, move_node, settle_outlines
 from sectioner.model.resolve import resolve
+from sectioner.model.sketch import Sketch
 
 BOTH = pytest.mark.parametrize("suffix", [".stp", ".igs"])
 SQUARE = [(500, 0, 0), (500, 60, 0), (500, 60, 40), (500, 0, 40)]
@@ -303,3 +304,41 @@ def test_missing_library_is_explained(tmp_path, monkeypatch):
     with pytest.raises(CadError) as e:
         read_cad(file)
     assert "requirements.txt" in str(e.value)
+
+
+@BOTH
+def test_imported_channel_is_driven_by_dimensions(tmp_path, suffix):
+    """U profil t 2, vnější rádius 5, daleko od počátku: po najití vazeb se tloušťka i výška mění číslem."""
+    up, y0, z0 = math.pi / 2, 1200.0, -340.0
+
+    def arc(y, z, r, start):
+        return circle((500, y0 + y, z0 + z), (1, 0, 0), (0, 1, 0), r, start, start + up)
+
+    def seg(a, b):
+        return line((500, y0 + a[0], z0 + a[1]), (500, y0 + b[0], z0 + b[1]))
+    items = [seg((5, 0), (45, 0)), arc(45, 5, 5, 3 * up), seg((50, 5), (50, 30)), seg((50, 30), (48, 30)),
+             seg((48, 30), (48, 5)), arc(45, 5, 3, 3 * up), seg((45, 2), (5, 2)), arc(5, 5, 3, 2 * up),
+             seg((2, 5), (2, 30)), seg((2, 30), (0, 30)), seg((0, 30), (0, 5)), arc(5, 5, 5, 2 * up)]
+    d, r = imported(shapes(read_cad(write(tmp_path / f"u{suffix}", items))))
+    (pid, p), = d.parts.items()
+    area = 2 * (40 + 2 * 25) + math.pi * (25 - 9) / 2
+    assert r.parts[pid].moments.A == pytest.approx(area, rel=1e-6)
+    assert find_rules(d, r, pid) >= 14
+    s = Sketch(evaluator({})(p.outline))
+    inner = [e for e in s.edges if s.is_arc(e) and s.radius(e, s.x0) < 4]
+    outer = [e for e in s.edges if s.is_arc(e) and s.radius(e, s.x0) > 4]
+    webs = sorted((e for e in s.edges if s.is_line(e) and s.span(e, s.x0) == pytest.approx(40, abs=1e-4)),
+                  key=lambda e: s.point(s.edges[e][0], s.x0)[1])
+    d.parameters["t"] = "2"
+    add_rule(d, resolve(d), pid, "gap", [s.edges[webs[0]][0], webs[1]], "t")
+    add_rule(d, resolve(d), pid, "radius", [inner[0]])
+    ends = [e for e in s.edges if s.is_line(e) and s.span(e, s.x0) == pytest.approx(2, abs=1e-4)]
+    d.parameters["t"] = "3"
+    r = resolve(d)
+    assert r.errors == {}
+    settle_outlines(d, r)
+    s = Sketch(evaluator(r.values)(p.outline))
+    assert [s.radius(e, s.x0) for e in inner] == pytest.approx([3, 3], abs=1e-4)
+    assert [s.radius(e, s.x0) for e in outer] == pytest.approx([6, 6], abs=1e-4)
+    length = sum(s.span(e, s.x0) for e in s.edges if s.is_line(e) and e not in ends) / 2
+    assert r.parts[pid].moments.A == pytest.approx(3 * length + math.pi * (36 - 9) / 2, rel=1e-5)
