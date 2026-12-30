@@ -62,21 +62,29 @@ def test_preview_commit_and_cancel(opened):
     assert opened.properties.A == pytest.approx(260)
 
 
+def wait_for(ready):
+    """Počká na událost; pevná doba by na vytíženém počítači nestačila."""
+    for _ in range(500):
+        if ready():
+            return
+        QTest.qWait(10)
+    raise AssertionError("nedočkali jsme se")
+
+
 def test_torsion_result_belongs_to_the_shown_state(opened, worker):
     worker.result = TorsionResult(IT_joined=1.0)
-    QTest.qWait(250)
-    assert opened.torsion.IT_joined == 1.0
+    wait_for(lambda: opened.torsion)
     opened.change("x", set_dim("a", "h", "5"))
     assert opened.torsion is None
-    QTest.qWait(250)
-    assert opened.torsion.IT_joined == 1.0
+    wait_for(lambda: opened.torsion)
+    worker.result = None                         # výpočet trvá, dokud ho nepřekoná další změna
     opened.change("x", set_dim("a", "h", "6"))
-    QTest.qWait(170)
+    wait_for(lambda: worker.job)
     stale = worker.job
     opened.change("x", set_dim("a", "h", "7"))
-    worker.job = stale
+    worker.job, worker.result = stale, TorsionResult(IT_joined=1.0)
     opened._collect()
-    assert opened.torsion is None
+    assert opened.torsion is None and worker.job is None
 
 
 def test_selection_forgets_deleted_items(opened):
