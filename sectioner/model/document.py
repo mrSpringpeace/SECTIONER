@@ -44,9 +44,13 @@ class CustomPoint:
 
 @dataclass
 class ArcSpec:
-    """Oblouk do uzlu: buď bodem, kterým prochází, nebo rádiusem (kladný zatáčí doleva)."""
+    """Oblouk do uzlu: bodem, kterým prochází, rádiusem, nebo poloosami elipsy a jejich natočením.
+
+    Kladný rádius nebo první poloosa zatáčí doleva.
+    """
     via: tuple[str, str] | None = None
     r: str | None = None
+    ell: tuple[str, str, str] | None = None
 
 
 @dataclass
@@ -134,5 +138,8 @@ def map_part_expressions(part: Part, fn: Callable[[str], str]) -> None:
             node.y, node.z = fn(node.y), fn(node.z)
             if node.arc and node.arc.via:
                 node.arc.via = (fn(node.arc.via[0]), fn(node.arc.via[1]))
+            if node.arc and node.arc.ell:
+                a, b, turn = node.arc.ell
+                node.arc.ell = (fn(a), fn(b), fn(turn))
             if node.arc and node.arc.r is not None:
                 node.arc.r = fn(node.arc.r)

@@ -7,14 +7,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 from shapely.geometry import Polygon
 
 from ..calc.area import Moments, region_moments
 from ..geometry.boolean import to_polygon
-from ..geometry.curves import Arc, Contour, Edge, Line, Pt, Region, Segment
+from ..geometry.curves import Arc, Contour, Curved, Edge, Ellipse, Line, Pt, Region, Segment
 from ..i18n import tr
 
 
@@ -55,7 +55,7 @@ class BuiltShape:
         out: dict[str, Pt] = {"centroid": self.moments.centroid, **self.corners}
         for name, e in self.edges.items():
             out[f"{name}.a"], out[f"{name}.mid"], out[f"{name}.b"] = e.a, e.mid, e.b
-            if isinstance(e.seg, Arc):
+            if isinstance(e.seg, Curved):
                 out[f"{name}.center"] = e.seg.center
         return out
 
@@ -157,6 +157,19 @@ def _circle(d):
 def _tube(d):
     _need(2 * d["t"] < d["d"], "t", tr("Tloušťka musí být menší než polovina průměru."))
     return _round(d["d"] / 2, d["d"] / 2 - d["t"])
+
+
+def _ellipse(d):
+    y, z = d["b"] / 2, d["h"] / 2
+    rim = Ellipse((0.0, 0.0), y, z, 0.0, 0.0, 2 * math.pi)
+    edges, holes = {"rim": Edge(rim)}, ()
+    if "t" in d:
+        _need(d["t"] < rim.tightest, "t", tr("Tloušťka musí být menší než nejmenší poloměr křivosti {r}.",
+                                             r=f"{rim.tightest:.4g}"))
+        inner = replace(rim, sweep=-2 * math.pi, offset=-d["t"])
+        edges["bore"], holes = Edge(inner), (Contour((inner,)),)
+    return BuiltShape(Region(Contour((rim,)), holes), edges,
+                      {"right": (y, 0.0), "top": (0.0, z), "left": (-y, 0.0), "bottom": (0.0, -z)})
 
 
 def _angle(d):
@@ -309,6 +322,8 @@ def _kinds() -> list[ShapeKind]:
         ShapeKind("rect", "Obdélník", basic, (DimDef("b", _B, 40), DimDef("h", _H, 3)), _rect),
         ShapeKind("circle", "Kruh", basic, (DimDef("d", "průměr", 20),), _circle),
         ShapeKind("tube", "Trubka", basic, (DimDef("d", "vnější průměr", 20), DimDef("t", _T, 2)), _tube),
+        ShapeKind("ellipse", "Elipsa", basic,
+                  (DimDef("b", _B, 40), DimDef("h", _H, 24), DimDef("t", _T, None, "prázdné = plná")), _ellipse),
         ShapeKind("angle", "Úhelník L", basic,
                   (DimDef("h", _H, 30), DimDef("b", _B, 30), DimDef("t", _T, 3),
                    DimDef("tf", _TF, None, "prázdné = stejná")), _angle),

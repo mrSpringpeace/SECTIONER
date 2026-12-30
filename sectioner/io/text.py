@@ -6,6 +6,7 @@
     50 0
     arc 60 10 r 10          oblouk z předchozího uzlu; kladný rádius zatáčí doleva
     arc 0 40 via 30 60      oblouk určený bodem, kterým prochází
+    arc 90 0 ell 40 20 15   oblouk elipsy s poloosami 40 a 20 natočené o 15°
     hole                    dál následuje díra
 """
 from __future__ import annotations
@@ -37,6 +38,8 @@ def _row(node: Node) -> str:
     row = f"{_word(node.y)} {_word(node.z)}"
     if node.arc and node.arc.via:
         return f"arc {row} via {_word(node.arc.via[0])} {_word(node.arc.via[1])}"
+    if node.arc and node.arc.ell:
+        return f"arc {row} ell " + " ".join(map(_word, node.arc.ell))
     return f"arc {row} r {_word(node.arc.r or '0')}" if node.arc else row
 
 
@@ -59,8 +62,11 @@ def _parse_node(line: int, words: list[str]) -> Node:
             values, arc = [*words[1:3], *words[4:]], ArcSpec(via=(words[4], words[5]))
         elif len(words) == 5 and words[3] == "r":
             values, arc = [*words[1:3], words[4]], ArcSpec(r=words[4])
+        elif len(words) in (6, 7) and words[3] == "ell":
+            turn = words[6] if len(words) == 7 else "0"
+            values, arc = [*words[1:3], *words[4:]], ArcSpec(ell=(words[4], words[5], turn))
         else:
-            raise wrong(tr("oblouk se píše „arc y z r rádius“ nebo „arc y z via y z“."))
+            raise wrong(tr("oblouk se píše „arc y z r rádius“, „arc y z via y z“ nebo „arc y z ell a b úhel“."))
     elif len(words) == 2:
         values, arc = words, None
     else:

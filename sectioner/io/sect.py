@@ -138,7 +138,13 @@ def _node(r: _Reader) -> Node:
     a = r.child("arc")
     arc = None
     if a:
-        arc = ArcSpec(via=a.pair("via")) if "via" in a.data else ArcSpec(r=a.text("r"))
+        if "ell" in a.data:
+            values = a.texts("ell")
+            if len(values) != 3:
+                raise r.wrong(f"{a.where}.ell")
+            arc = ArcSpec(ell=(values[0], values[1], values[2]))
+        else:
+            arc = ArcSpec(via=a.pair("via")) if "via" in a.data else ArcSpec(r=a.text("r"))
     return Node(r.text("id"), r.text("edge"), r.text("y"), r.text("z"), arc)
 
 

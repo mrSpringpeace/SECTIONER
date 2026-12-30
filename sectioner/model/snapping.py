@@ -6,7 +6,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from ..geometry.curves import Arc, Edge, Pt
+from ..geometry.curves import Curved, Edge, Line, Pt
 from .document import Document, GeomRef, Placement
 from .edit import all_dependents, free_parts, move_by, rebase
 from .expr import format_number, is_plain_number
@@ -96,7 +96,7 @@ def _edge_snap(doc: Document, res: Resolved, grab: Grab, goal: Pt, others: list[
     p = rebase(doc, res, grab.part, ref=grab.point, kind="edge", target=ref, datum="mid",
                relative_angle=True)
     p = replace(p, d1=format_number(d1), d2="0")
-    if isinstance(e.seg, Arc):
+    if isinstance(e.seg, Curved):
         # natočení vůči oblouku se měří v místě dotyku, absolutní směr se tažením nemění
         turn = res.parts[grab.part].transform.angle - e.frame("mid", d1).angle
         p.angle = format_number(math.degrees(math.remainder(turn, 2 * math.pi)))
@@ -105,7 +105,7 @@ def _edge_snap(doc: Document, res: Resolved, grab: Grab, goal: Pt, others: list[
 
 def _contact(mine: Edge, host: Edge, delta: Pt, reach: float) -> tuple[float, float, float] | None:
     """Odstup, posun podél a potřebné dotočení, když rovné hrany leží proti sobě."""
-    if isinstance(mine.seg, Arc) or isinstance(host.seg, Arc) or min(mine.length, host.length) < 1e-9:
+    if not (isinstance(mine.seg, Line) and isinstance(host.seg, Line)) or min(mine.length, host.length) < 1e-9:
         return None
     out, facing = mine.frame("mid", 0.0).out, host.frame("mid", 0.0).out
     turn = math.remainder(math.atan2(-facing[1], -facing[0]) - math.atan2(out[1], out[0]), 2 * math.pi)

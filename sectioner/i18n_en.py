@@ -277,8 +277,6 @@ EN: dict[str, str] = {
     "nespočteno": "not computed",
     "největší statický moment": "largest first moment",
     "nástroj": "tool",
-    "oblouk se píše „arc y z r rádius“ nebo „arc y z via y z“.":
-        "an arc is written “arc y z r radius” or “arc y z via y z”.",
     "obrys potřebuje aspoň tři uzly.": "an outline needs at least three nodes.",
     "obvod": "perimeter",
     "od konce": "from the end",
@@ -378,4 +376,13 @@ EN: dict[str, str] = {
     "šířka vrchu": "top width",
     "„{name}“ nejde použít jako jméno parametru.": "“{name}” cannot be used as a parameter name.",
     "… a dalších {n}": "… and {n} more",
+    "Elipsa": "Ellipse",
+    "prázdné = plná": "empty = solid",
+    "Elipsa s poloosami {a} a {b} na vzdálenost uzlů nestačí.":
+        "An ellipse with semi-axes {a} and {b} cannot span the nodes.",
+    "Poloosa elipsy musí být větší než nula.": "A semi-axis of an ellipse must be greater than zero.",
+    "Tloušťka musí být menší než nejmenší poloměr křivosti {r}.":
+        "The thickness must be smaller than the tightest radius of curvature {r}.",
+    "oblouk se píše „arc y z r rádius“, „arc y z via y z“ nebo „arc y z ell a b úhel“.":
+        "an arc is written “arc y z r radius”, “arc y z via y z” or “arc y z ell a b angle”.",
 }

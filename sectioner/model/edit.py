@@ -5,7 +5,7 @@ import math
 from collections.abc import Collection
 from dataclasses import replace
 
-from ..geometry.curves import Arc, Contour, Edge, Frame, Line, Pt, Transform
+from ..geometry.curves import Contour, Curved, Edge, Ellipse, Frame, Pt, Segment, Transform
 from ..i18n import tr
 from .document import (
     OUTLINE,
@@ -285,19 +285,26 @@ def replace_outline(doc: Document, resolved: Resolved, part_id: str, outline: Ou
 
 
 def _as_nodes(contour: Contour, first: int) -> list[Node]:
-    """Uzly obrysu; úseky zkrácené na nulu se vynechají a oblouky nad půl kruhu rozdělí."""
-    pieces: list[Line | Arc] = []
+    """Uzly obrysu; úseky zkrácené na nulu se vynechají a oblouky nad půl kruhu rozdělí.
+
+    Rovnoběžku s elipsou nahradí krátké kruhové oblouky.
+    """
+    pieces: list[Segment] = []
     for s in contour.segments:
         if s.length < 1e-9:
             continue
-        n = max(1, math.ceil(abs(s.sweep) / math.pi - 1e-9)) if isinstance(s, Arc) else 1
-        pieces += [Arc(s.center, s.radius, s.start + s.sweep * i / n, s.sweep / n) for i in range(n)] \
+        most = math.pi / 16 if isinstance(s, Ellipse) and s.offset else math.pi
+        n = max(1, math.ceil(abs(s.sweep) / most - 1e-9)) if isinstance(s, Curved) else 1
+        pieces += [replace(s, start=s.start + s.sweep * i / n, sweep=s.sweep / n) for i in range(n)] \
             if n > 1 else [s]
     out = []
     for i, s in enumerate(pieces):
         before = pieces[i - 1]
         arc = None
-        if isinstance(before, Arc):
+        if isinstance(before, Ellipse) and not before.offset:
+            arc = ArcSpec(ell=(format_number(math.copysign(before.a, before.sweep)), format_number(before.b),
+                               format_number(math.degrees(before.rotation))))
+        elif isinstance(before, Curved):
             arc = ArcSpec(via=(format_number(before.mid[0]), format_number(before.mid[1])))
         out.append(Node(f"n{first + i}", f"e{first + i}", format_number(s.p[0]), format_number(s.p[1]), arc))
     return out

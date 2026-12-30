@@ -9,7 +9,7 @@ import numpy as np
 import shapely
 from shapely.geometry.base import BaseGeometry
 
-from ..geometry.curves import Arc, Contour, Region, Transform
+from ..geometry.curves import Arc, Contour, Ellipse, Region, Transform
 
 if TYPE_CHECKING:
     from ..model.resolve import Resolved
@@ -92,6 +92,12 @@ def _contour_moments(contour: Contour) -> Moments:
                 ys.append(s.center[0] - y0 + s.radius * np.cos(t))
                 zs.append(s.center[1] - z0 + s.radius * np.sin(t))
                 dz.append(weights * half * s.radius * np.cos(t))
+        elif isinstance(s, Ellipse):
+            t, weights = s.pieces(*_GAUSS_ARC)
+            y, z = s.points_at(t)
+            ys.append(y - y0)
+            zs.append(z - z0)
+            dz.append(weights * s.slopes_at(t)[1])
         else:
             nodes, weights = _GAUSS_LINE
             u = (nodes + 1) / 2

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from copy import deepcopy
 
-from ..geometry.curves import Arc, Pt
+from ..geometry.curves import Arc, Ellipse, Pt
 from ..i18n import tr
 from .document import ArcSpec, Document, ModelError, Node, Outline
 from .edit import rebase, replace_outline
@@ -79,6 +79,11 @@ def split_edge(doc: Document, resolved: Resolved, part_id: str, edge: str, world
         at = seg.at(seg.start + seg.sweep * t)
         node.arc = _via(seg.at(seg.start + seg.sweep * t / 2))
         last.arc = _via(seg.at(seg.start + seg.sweep * (1 + t) / 2))
+    elif isinstance(seg, Ellipse):
+        turn = seg.foot(local, seg.start + seg.sweep / 2, None) - seg.start
+        t = min(max(turn / seg.sweep, 0.01), 0.99)
+        at = seg.at(seg.start + seg.sweep * t)
+        node.arc = deepcopy(last.arc)
     else:
         dy, dz = seg.q[0] - seg.p[0], seg.q[1] - seg.p[1]
         t = ((local[0] - seg.p[0]) * dy + (local[1] - seg.p[1]) * dz) / (dy * dy + dz * dz)

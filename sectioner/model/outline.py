@@ -9,13 +9,13 @@ import shapely
 from shapely.geometry import Polygon
 
 from ..geometry.boolean import fine
-from ..geometry.curves import Arc, Contour, Edge, Line, Pt, Region, Segment
+from ..geometry.curves import Arc, Contour, Edge, Ellipse, Line, Pt, Region, Segment, Transform
 from ..i18n import tr
 from .document import Outline
 from .shapes import BuiltShape, ShapeError
 
-# uzel s vyčíslenými souřadnicemi: jméno, jméno hrany, bod, průchozí bod, rádius
-_Node = tuple[str, str, Pt, Pt | None, float | None]
+# uzel s vyčíslenými souřadnicemi: jméno, jméno hrany, bod, průchozí bod, rádius, poloosy s natočením
+_Node = tuple[str, str, Pt, Pt | None, float | None, tuple[float, float, float] | None]
 
 
 def _arc_by_radius(p: Pt, q: Pt, r: float) -> Arc:
@@ -29,6 +29,22 @@ def _arc_by_radius(p: Pt, q: Pt, r: float) -> Arc:
     depth = size * math.cos(half) * side
     center = ((p[0] + q[0]) / 2 - tz * depth, (p[1] + q[1]) / 2 + ty * depth)
     return Arc(center, size, math.atan2(p[1] - center[1], p[0] - center[0]), 2 * half * side)
+
+
+def _arc_by_ellipse(p: Pt, q: Pt, a: float, b: float, turn: float) -> Ellipse:
+    """Kratší oblouk elipsy; po zúžení poloos na jedničku je to oblouk kružnice."""
+    size, other, rotation = abs(a), abs(b), math.radians(turn)
+    if not size or not other:
+        raise ShapeError(tr("Poloosa elipsy musí být větší než nula."))
+    back = Transform(-rotation)
+    (py, pz), (qy, qz) = back.direction(p), back.direction(q)
+    start, end = (py / size, pz / other), (qy / size, qz / other)
+    if math.dist(start, end) > 2 * (1 + 1e-9):
+        raise ShapeError(tr("Elipsa s poloosami {a} a {b} na vzdálenost uzlů nestačí.", a=f"{size:g}",
+                            b=f"{other:g}"))
+    unit = _arc_by_radius(start, end, math.copysign(1.0, a))
+    center = Transform(rotation).direction((unit.center[0] * size, unit.center[1] * other))
+    return Ellipse(center, size, other, rotation, unit.start, unit.sweep)
 
 
 def arc_through(p: Pt, via: Pt, q: Pt) -> Arc:
@@ -47,11 +63,13 @@ def arc_through(p: Pt, via: Pt, q: Pt) -> Arc:
 
 
 def _segment(p: Pt, node: _Node) -> Segment:
-    _, _, q, via, r = node
+    _, _, q, via, r, ell = node
     if math.dist(p, q) < 1e-9:
         raise ShapeError(tr("Dva sousední uzly leží na stejném místě."))
     if via is not None:
         return arc_through(p, via, q)
+    if ell is not None:
+        return _arc_by_ellipse(p, q, *ell)
     return Line(p, q) if r is None else _arc_by_radius(p, q, r)
 
 
@@ -107,11 +125,13 @@ def build_outline(outline: Outline | None, number: Callable[[str], float]) -> Bu
             raise ShapeError(tr("Obrys potřebuje aspoň tři uzly."))
         loop: list[_Node] = []
         for n in nodes:
-            via = r = None
+            via = r = ell = None
             if n.arc and n.arc.via:
                 via = (number(n.arc.via[0]), number(n.arc.via[1]))
+            elif n.arc and n.arc.ell:
+                ell = (number(n.arc.ell[0]), number(n.arc.ell[1]), number(n.arc.ell[2]))
             elif n.arc:
                 r = number(n.arc.r or "0")
-            loop.append((n.id, n.edge, (number(n.y), number(n.z)), via, r))
+            loop.append((n.id, n.edge, (number(n.y), number(n.z)), via, r, ell))
         loops.append(tuple(loop))
     return _build(tuple(loops))
